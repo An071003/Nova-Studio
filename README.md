@@ -1,6 +1,13 @@
-# NOVA STUDIO — Phase 1: Collaborative Canvas
+# NOVA STUDIO — Collaborative 2D & 3D Design Studio
 
-Realtime multiplayer design canvas built with a headless Yjs CRDT core, Konva 2D renderer, NestJS API, Hocuspocus collaboration server, and BullMQ background workers.
+Realtime multiplayer 2D/3D design canvas built with a headless Yjs CRDT core, Konva 2D renderer, Three.js 3D viewport, NestJS API, Hocuspocus collaboration server, BullMQ workers, and native Rust/Tauri desktop shell.
+
+## Live Deployment & Showcase
+
+- **Live Web App (Vercel):** https://nova-studio-anhv.vercel.app
+- **Backend API + Realtime + Worker (Render):** https://nova-studio-backend-m2vi.onrender.com/api/v1/health
+- **GTA 6 Photorealistic 3D Cinema (1080p MP4):** [showcase/gta6-photoreal-cinema/README.md](./showcase/gta6-photoreal-cinema/README.md)
+- **Free $0/mo Deployment Guide:** [docs/DEPLOY-FREE.md](./docs/DEPLOY-FREE.md)
 
 ---
 
