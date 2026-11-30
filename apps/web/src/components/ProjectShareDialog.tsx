@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Copy, Link2 } from 'lucide-react';
+import { Check, Copy, Globe, Link2, RefreshCw } from 'lucide-react';
 import type { Role } from '@nova/shared';
 import { Badge, Button, Dialog, useToast } from '@nova/ui';
 import { NovaApiError, apiClient } from '../lib/api';
@@ -31,6 +31,7 @@ export function ProjectShareDialog({
 
   const [actionError, setActionError] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedPublicLink, setCopiedPublicLink] = useState(false);
 
   const shareUrl =
     typeof window !== 'undefined' ? window.location.href : `/project/${projectId}`;
@@ -42,12 +43,39 @@ export function ProjectShareDialog({
     staleTime: 0,
   });
 
+  const shareLinkQuery = useQuery({
+    queryKey: ['project-share-link', projectId],
+    queryFn: () => apiClient.getProjectShareLink(projectId),
+    enabled: open,
+    staleTime: 0,
+  });
+
   useEffect(() => {
     if (open) {
       void queryClient.invalidateQueries({ queryKey: ['project-members', projectId] });
+      void queryClient.invalidateQueries({ queryKey: ['project-share-link', projectId] });
       setCopiedLink(false);
+      setCopiedPublicLink(false);
     }
   }, [open, queryClient, projectId]);
+
+  const updatePublicLinkMutation = useMutation({
+    mutationFn: (vars: { enabled: boolean; regenerate?: boolean }) =>
+      apiClient.updateProjectShareLink(projectId, vars),
+    onSuccess: async ({ shareLink }) => {
+      setActionError(null);
+      queryClient.setQueryData(['project-share-link', projectId], { shareLink });
+      pushToast({
+        title: shareLink.enabled ? 'Public view link enabled' : 'Public view link disabled',
+        tone: 'success',
+      });
+    },
+    onError: (err) => {
+      const msg = err instanceof NovaApiError ? err.message : 'Unable to update public share link.';
+      setActionError(msg);
+      pushToast({ title: 'Share link update failed', description: msg, tone: 'danger' });
+    },
+  });
 
   const setOverrideMutation = useMutation({
     mutationFn: ({ userId, role }: { userId: string; role: Role | null }) =>
@@ -81,6 +109,22 @@ export function ProjectShareDialog({
   }
 
   const members = membersQuery.data ?? [];
+  const publicShare = shareLinkQuery.data?.shareLink ?? null;
+  const publicShareUrl =
+    publicShare && publicShare.enabled
+      ? `${typeof window !== 'undefined' ? window.location.origin : ''}/share/${publicShare.token}`
+      : '';
+
+  async function handleCopyPublicLink() {
+    if (!publicShareUrl) return;
+    try {
+      await navigator.clipboard?.writeText(publicShareUrl);
+      setCopiedPublicLink(true);
+      pushToast({ title: 'Public read-only link copied', tone: 'success' });
+    } catch {
+      setCopiedPublicLink(false);
+    }
+  }
 
   return (
     <Dialog
@@ -133,6 +177,72 @@ export function ProjectShareDialog({
               <span>{copiedLink ? 'Copied' : 'Copy'}</span>
             </Button>
           </div>
+        </div>
+
+        {/* Public read-only link (anyone with link can view without login) */}
+        <div className="rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-app)] p-3.5 flex flex-col gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--text-primary)]">
+              <Globe className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+              <span>Public read-only link</span>
+            </div>
+            <label className="flex items-center gap-2 text-[12px] text-[var(--text-secondary)] cursor-pointer select-none">
+              <span>{publicShare?.enabled ? 'Active' : 'Off'}</span>
+              <input
+                type="checkbox"
+                data-testid="public-share-toggle"
+                disabled={updatePublicLinkMutation.isPending}
+                checked={Boolean(publicShare?.enabled)}
+                onChange={(e) =>
+                  updatePublicLinkMutation.mutate({ enabled: e.target.checked })
+                }
+                className="h-4 w-4 accent-[var(--accent)] cursor-pointer"
+              />
+            </label>
+          </div>
+          {publicShare?.enabled ? (
+            <div className="flex items-center gap-2">
+              <input
+                readOnly
+                aria-label="Public read-only URL"
+                data-testid="public-share-url-input"
+                value={publicShareUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="flex-1 h-8 px-2.5 rounded-[var(--radius-control)] bg-[var(--bg-panel)] border border-[var(--border)] text-[12px] font-mono text-[var(--text-primary)]"
+              />
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                data-testid="copy-public-link-btn"
+                onClick={() => void handleCopyPublicLink()}
+              >
+                {copiedPublicLink ? (
+                  <Check className="w-3.5 h-3.5 text-[var(--accent-2)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{copiedPublicLink ? 'Copied' : 'Copy'}</span>
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                title="Regenerate link (invalidates old URL)"
+                disabled={updatePublicLinkMutation.isPending}
+                onClick={() =>
+                  updatePublicLinkMutation.mutate({ enabled: true, regenerate: true })
+                }
+                className="px-2"
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          ) : (
+            <p className="text-[12px] text-[var(--text-secondary)] m-0">
+              Enable to let clients or guests view this canvas live without signing in.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-col gap-2">

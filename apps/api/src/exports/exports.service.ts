@@ -3,12 +3,14 @@ import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import {
+  buildSinglePagePdfFromJpeg,
   ERROR_CODES,
   EXPORT_PROCESS_QUEUE,
   NovaError,
   renderCanvasNodesToSvg,
   type CanvasNode,
   type CreateExportDto,
+  type ExportFormat,
   type ExportJobResponse,
   type ExportProcessJob,
   type ExportStatus,
@@ -31,10 +33,62 @@ const PROJECT_THUMBNAIL_BG = '#1A1A1E';
 interface StoredExportRecord {
   jobId: string;
   projectId: string;
+  format: ExportFormat;
   status: ExportStatus;
   width: number;
   height: number;
   key: string;
+}
+
+const FORMAT_CONTENT_TYPE: Record<ExportFormat, string> = {
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+};
+
+async function encodeRenderedScene(
+  svg: string,
+  width: number,
+  height: number,
+  worldWidth: number,
+  worldHeight: number,
+  format: ExportFormat,
+  quality: number,
+  background?: string | null,
+): Promise<{ buffer: Buffer; contentType: string }> {
+  const contentType = FORMAT_CONTENT_TYPE[format];
+  if (format === 'svg') {
+    return { buffer: Buffer.from(svg, 'utf8'), contentType };
+  }
+  const svgBuf = Buffer.from(svg, 'utf8');
+  if (format === 'png') {
+    const buffer = await sharp(svgBuf).png({ compressionLevel: 9 }).toBuffer();
+    return { buffer, contentType };
+  }
+  if (format === 'webp') {
+    const buffer = await sharp(svgBuf).webp({ quality }).toBuffer();
+    return { buffer, contentType };
+  }
+  const flatBg = background ?? '#FFFFFF';
+  if (format === 'jpg') {
+    const buffer = await sharp(svgBuf)
+      .flatten({ background: flatBg })
+      .jpeg({ quality, mozjpeg: true })
+      .toBuffer();
+    return { buffer, contentType };
+  }
+  // pdf
+  const jpegBuf = await sharp(svgBuf)
+    .flatten({ background: flatBg })
+    .jpeg({ quality: Math.max(85, quality), mozjpeg: true })
+    .toBuffer();
+  const pdfBytes = buildSinglePagePdfFromJpeg(jpegBuf, width, height, {
+    widthPt: worldWidth * 0.75,
+    heightPt: worldHeight * 0.75,
+  });
+  return { buffer: Buffer.from(pdfBytes), contentType };
 }
 
 async function readS3StreamToBuffer(body: unknown): Promise<Buffer> {
@@ -305,13 +359,17 @@ export class ExportsService implements OnModuleDestroy {
     return thumbnailKey;
   }
 
-  private async signExportUrl(key: string, jobId: string): Promise<string> {
+  private async signExportUrl(
+    key: string,
+    jobId: string,
+    format: ExportFormat = 'png',
+  ): Promise<string> {
     return getSignedUrl(
       this.s3Public,
       new GetObjectCommand({
         Bucket: this.env.s3Bucket,
         Key: key,
-        ResponseContentDisposition: `attachment; filename="nova-export-${jobId}.png"`,
+        ResponseContentDisposition: `attachment; filename="nova-export-${jobId}.${format}"`,
       }),
       { expiresIn: 600 },
     );
@@ -346,24 +404,35 @@ export class ExportsService implements OnModuleDestroy {
     const { nodes, fromClientOverride } = await this.loadSceneNodes(projectId, allowedOverride);
     const { embeddedImages, assetKeys } = await this.loadEmbeddedImages(projectId, nodes);
 
+    const effectiveNodeIds = dto.frameId ? [dto.frameId] : dto.nodeIds;
+    const format: ExportFormat = dto.format ?? 'png';
+    const quality = dto.quality ?? 90;
+
     const rendered = renderCanvasNodesToSvg(nodes, {
       scale: dto.scale,
-      nodeIds: dto.nodeIds,
+      nodeIds: effectiveNodeIds,
       background: dto.background,
       embeddedImages,
     });
-    const pngBuffer = await sharp(Buffer.from(rendered.svg, 'utf8'))
-      .png({ compressionLevel: 9 })
-      .toBuffer();
+    const encoded = await encodeRenderedScene(
+      rendered.svg,
+      rendered.width,
+      rendered.height,
+      rendered.worldWidth,
+      rendered.worldHeight,
+      format,
+      quality,
+      dto.background,
+    );
 
     const jobId = randomUUID();
-    const key = `projects/${projectId}/exports/${jobId}.png`;
+    const key = `projects/${projectId}/exports/${jobId}.${format}`;
     await this.s3Internal.send(
       new PutObjectCommand({
         Bucket: this.env.s3Bucket,
         Key: key,
-        Body: pngBuffer,
-        ContentType: 'image/png',
+        Body: encoded.buffer,
+        ContentType: encoded.contentType,
       }),
     );
 
@@ -379,6 +448,7 @@ export class ExportsService implements OnModuleDestroy {
     const record: StoredExportRecord = {
       jobId,
       projectId,
+      format,
       status: 'READY',
       width: rendered.width,
       height: rendered.height,
@@ -390,9 +460,10 @@ export class ExportsService implements OnModuleDestroy {
       .add('export', {
         jobId,
         projectId,
-        format: dto.format,
+        format,
         scale: dto.scale,
-        nodeIds: dto.nodeIds,
+        quality,
+        nodeIds: effectiveNodeIds,
         background: dto.background,
         key,
         thumbnailKey,
@@ -401,10 +472,11 @@ export class ExportsService implements OnModuleDestroy {
       })
       .catch(() => {});
 
-    const url = await this.signExportUrl(key, jobId);
+    const url = await this.signExportUrl(key, jobId, format);
     return {
       jobId,
       status: 'READY',
+      format,
       width: rendered.width,
       height: rendered.height,
       url,
@@ -432,12 +504,14 @@ export class ExportsService implements OnModuleDestroy {
     }
 
     await this.permissions.assertProject(userId, record.projectId, 'project.export');
+    const fmt: ExportFormat = record.format ?? 'png';
     const url =
-      record.status === 'READY' ? await this.signExportUrl(record.key, record.jobId) : undefined;
+      record.status === 'READY' ? await this.signExportUrl(record.key, record.jobId, fmt) : undefined;
 
     return {
       jobId: record.jobId,
       status: record.status,
+      format: fmt,
       width: record.width,
       height: record.height,
       url,

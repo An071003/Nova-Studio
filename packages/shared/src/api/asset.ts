@@ -10,7 +10,33 @@ export const ALLOWED_ASSET_MIME_TYPES = [
 
 export type AllowedAssetMimeType = (typeof ALLOWED_ASSET_MIME_TYPES)[number];
 
+export const ALLOWED_3D_MIME_TYPES = [
+  'model/gltf-binary',
+  'model/gltf+json',
+] as const;
+
+export type Allowed3DAssetMimeType = (typeof ALLOWED_3D_MIME_TYPES)[number];
+
+export const ALLOWED_AUDIO_MIME_TYPES = [
+  'audio/mpeg',
+  'audio/wav',
+  'audio/ogg',
+  'audio/mp4',
+] as const;
+
+export type AllowedAudioMimeType = (typeof ALLOWED_AUDIO_MIME_TYPES)[number];
+
+export const ALL_UPLOAD_MIME_TYPES = [
+  ...ALLOWED_ASSET_MIME_TYPES,
+  ...ALLOWED_3D_MIME_TYPES,
+  ...ALLOWED_AUDIO_MIME_TYPES,
+] as const;
+
+export type AllUploadMimeType = (typeof ALL_UPLOAD_MIME_TYPES)[number];
+
 export const MAX_ASSET_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
+export const MAX_3D_ASSET_SIZE_BYTES = 50 * 1024 * 1024; // 50 MB
+export const MAX_AUDIO_ASSET_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 export const ASSET_PROCESS_QUEUE = 'asset-process';
 

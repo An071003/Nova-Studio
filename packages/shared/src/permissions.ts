@@ -21,6 +21,8 @@ export const PERMISSION_ACTIONS = [
   'version.restore',
   'version.view',
   'project.export',
+  'comment.create',
+  'comment.resolve',
 ] as const;
 
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
@@ -40,6 +42,8 @@ export const PERMISSION_MATRIX: Record<Role, ReadonlySet<PermissionAction>> = {
     'version.restore',
     'version.view',
     'project.export',
+    'comment.create',
+    'comment.resolve',
   ]),
   VIEWER: new Set<PermissionAction>([
     'workspace.view',
@@ -47,6 +51,7 @@ export const PERMISSION_MATRIX: Record<Role, ReadonlySet<PermissionAction>> = {
     'project.realtime_connect',
     'version.view',
     'project.export',
+    'comment.create',
   ]),
 };
 

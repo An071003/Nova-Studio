@@ -17,3 +17,11 @@ npm-debug.log*
 pnpm-debug.log*
 .DS_Store
 Thumbs.db
+services/local-gen3d/__pycache__/
+services/local-gen3d/.venv/
+services/local-gen3d/models/
+services/local-gen3d/vendor/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+showcase/gta6-photoreal-cinema/assets_aaa/
+showcase/gta6-photoreal-cinema/blender_frames_v3/

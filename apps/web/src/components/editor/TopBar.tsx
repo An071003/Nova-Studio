@@ -10,6 +10,8 @@ import {
   Frame,
   Hand,
   History,
+  MessageSquare,
+  MessageSquarePlus,
   Minus,
   MousePointer2,
   Pencil,
@@ -20,7 +22,7 @@ import {
   Type,
   Undo2,
 } from 'lucide-react';
-import type { Role, ToolId } from '@nova/shared';
+import type { ExportFormat, Role, ToolId } from '@nova/shared';
 import type { RemotePresence } from '@nova/editor-core';
 import { Badge, Button, cn } from '@nova/ui';
 import { NovaLogo } from '../NovaLogo';
@@ -33,8 +35,17 @@ export interface OnlineCollaborator {
 }
 
 export interface ExportActionOptions {
+  format?: ExportFormat;
   scale: 1 | 2;
-  scope: 'all' | 'selection';
+  scope: 'all' | 'selection' | 'frame';
+  frameId?: string;
+}
+
+export interface TopBarFrameOption {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
 }
 
 export interface TopBarProps {
@@ -46,6 +57,7 @@ export interface TopBarProps {
   canUndo: boolean;
   canRedo: boolean;
   hasSelection: boolean;
+  frames?: TopBarFrameOption[];
   exporting: boolean;
   currentUser: { id: string; name: string; color: string } | null;
   remotePresences: RemotePresence[];
@@ -58,6 +70,10 @@ export interface TopBarProps {
   onRenameProject: (nextName: string) => Promise<void>;
   onOpenShare?: () => void;
   onOpenVersions?: () => void;
+  commentMode?: boolean;
+  openCommentsCount?: number;
+  onToggleCommentMode?: () => void;
+  onToggleCommentsDrawer?: () => void;
   onExportPng: (opts?: ExportActionOptions) => void;
   onExportServerPng?: (opts: ExportActionOptions) => void;
 }
@@ -94,6 +110,7 @@ export function TopBar({
   canUndo,
   canRedo,
   hasSelection,
+  frames = [],
   exporting,
   currentUser,
   remotePresences,
@@ -106,6 +123,10 @@ export function TopBar({
   onRenameProject,
   onOpenShare,
   onOpenVersions,
+  commentMode = false,
+  openCommentsCount = 0,
+  onToggleCommentMode,
+  onToggleCommentsDrawer,
   onExportPng,
   onExportServerPng,
 }: TopBarProps) {
@@ -113,8 +134,10 @@ export function TopBar({
   const [draftTitle, setDraftTitle] = useState(projectName);
   const [savingTitle, setSavingTitle] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('png');
   const [exportScale, setExportScale] = useState<1 | 2>(2);
-  const [exportScope, setExportScope] = useState<'all' | 'selection'>('all');
+  const [exportScope, setExportScope] = useState<'all' | 'selection' | 'frame'>('all');
+  const [exportFrameId, setExportFrameId] = useState<string>('');
   const exportMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -262,6 +285,25 @@ export function TopBar({
             </button>
           );
         })}
+        {onToggleCommentMode ? (
+          <button
+            type="button"
+            data-testid="comment-mode-btn"
+            aria-label="Add comment (C)"
+            aria-pressed={commentMode}
+            title="Pin comment (C)"
+            onClick={onToggleCommentMode}
+            className={cn(
+              'inline-flex items-center gap-1.5 h-7 px-2 rounded-[var(--radius-control)] text-[12px] font-medium transition-colors cursor-pointer',
+              commentMode
+                ? 'bg-[var(--accent-solid)] text-[var(--text-on-accent)]'
+                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]',
+            )}
+          >
+            <MessageSquarePlus className="w-3.5 h-3.5" aria-hidden="true" />
+            <span className="hidden xl:inline">Comment</span>
+          </button>
+        ) : null}
       </div>
 
       {/* Right: Online Presence / Undo / Redo / Delete / Export */}
@@ -352,6 +394,24 @@ export function TopBar({
 
         <div aria-hidden="true" className="w-px h-5 bg-[var(--border)] mx-1" />
 
+        {onToggleCommentsDrawer ? (
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={onToggleCommentsDrawer}
+            data-testid="comments-drawer-btn"
+            aria-label="Comments"
+          >
+            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Comments</span>
+            {openCommentsCount > 0 ? (
+              <span className="ml-0.5 inline-flex items-center justify-center min-w-4 h-4 px-1 rounded-full bg-[var(--accent-solid)] text-[10px] font-bold text-[var(--text-on-accent)]">
+                {openCommentsCount}
+              </span>
+            ) : null}
+          </Button>
+        ) : null}
+
         {onOpenVersions ? (
           <Button
             variant="secondary"
@@ -415,8 +475,30 @@ export function TopBar({
               role="dialog"
               aria-label="Export options"
               data-testid="export-popover"
-              className="absolute right-0 top-full mt-2 w-64 rounded-[var(--radius-panel)] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-3 shadow-[var(--shadow-popover)] z-50 flex flex-col gap-2.5"
+              className="absolute right-0 top-full mt-2 w-68 rounded-[var(--radius-panel)] border border-[var(--border-strong)] bg-[var(--bg-panel)] p-3 shadow-[var(--shadow-popover)] z-50 flex flex-col gap-2.5"
             >
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="nova-export-format"
+                  className="text-[12px] text-[var(--text-secondary)]"
+                >
+                  Format
+                </label>
+                <select
+                  id="nova-export-format"
+                  data-testid="export-format-select"
+                  value={exportFormat}
+                  onChange={(e) => setExportFormat(e.target.value as ExportFormat)}
+                  className="h-7 px-2 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-elevated)] text-[12px] text-[var(--text-primary)] uppercase"
+                >
+                  <option value="png">PNG</option>
+                  <option value="svg">SVG</option>
+                  <option value="pdf">PDF</option>
+                  <option value="jpg">JPG</option>
+                  <option value="webp">WebP</option>
+                </select>
+              </div>
+
               <div className="flex items-center justify-between gap-2">
                 <label
                   htmlFor="nova-export-scale"
@@ -446,34 +528,85 @@ export function TopBar({
                 <select
                   id="nova-export-scope"
                   data-testid="export-scope-select"
-                  value={hasSelection ? exportScope : 'all'}
-                  onChange={(e) =>
-                    setExportScope(e.target.value === 'selection' ? 'selection' : 'all')
+                  value={
+                    exportScope === 'frame' && frames.length > 0
+                      ? 'frame'
+                      : hasSelection && exportScope === 'selection'
+                        ? 'selection'
+                        : 'all'
                   }
+                  onChange={(e) => {
+                    const next = e.target.value as 'all' | 'selection' | 'frame';
+                    setExportScope(next);
+                    if (next === 'frame' && !exportFrameId && frames[0]) {
+                      setExportFrameId(frames[0].id);
+                    }
+                  }}
                   className="h-7 px-2 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-elevated)] text-[12px] text-[var(--text-primary)]"
                 >
                   <option value="all">Full canvas</option>
                   <option value="selection" disabled={!hasSelection}>
                     Selection
                   </option>
+                  <option value="frame" disabled={frames.length === 0}>
+                    Frame ({frames.length})
+                  </option>
                 </select>
               </div>
 
+              {exportScope === 'frame' && frames.length > 0 ? (
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="nova-export-frame"
+                    className="text-[12px] text-[var(--text-secondary)]"
+                  >
+                    Artboard
+                  </label>
+                  <select
+                    id="nova-export-frame"
+                    data-testid="export-frame-select"
+                    value={exportFrameId || frames[0]?.id || ''}
+                    onChange={(e) => setExportFrameId(e.target.value)}
+                    className="h-7 max-w-[155px] px-2 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-elevated)] text-[12px] text-[var(--text-primary)] truncate"
+                  >
+                    {frames.map((frame) => (
+                      <option key={frame.id} value={frame.id}>
+                        {frame.name} ({Math.round(frame.width)}×{Math.round(frame.height)})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : null}
+
               <div className="flex flex-col gap-1.5 pt-1 border-t border-[var(--border)]">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="secondary"
-                  loading={exporting}
-                  data-testid="export-client-btn"
-                  onClick={() => {
-                    const effectiveScope = hasSelection ? exportScope : 'all';
-                    setExportMenuOpen(false);
-                    onExportPng({ scale: exportScale, scope: effectiveScope });
-                  }}
-                >
-                  Export Client PNG
-                </Button>
+                {exportFormat === 'png' ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    loading={exporting}
+                    data-testid="export-client-btn"
+                    onClick={() => {
+                      const effectiveScope =
+                        exportScope === 'frame' && frames.length > 0
+                          ? 'frame'
+                          : hasSelection && exportScope === 'selection'
+                            ? 'selection'
+                            : 'all';
+                      const chosenFrameId =
+                        effectiveScope === 'frame' ? exportFrameId || frames[0]?.id : undefined;
+                      setExportMenuOpen(false);
+                      onExportPng({
+                        format: 'png',
+                        scale: exportScale,
+                        scope: effectiveScope,
+                        frameId: chosenFrameId,
+                      });
+                    }}
+                  >
+                    Export Client PNG
+                  </Button>
+                ) : null}
                 {onExportServerPng ? (
                   <Button
                     type="button"
@@ -482,12 +615,26 @@ export function TopBar({
                     loading={exporting}
                     data-testid="export-server-btn"
                     onClick={() => {
-                      const effectiveScope = hasSelection ? exportScope : 'all';
+                      const effectiveScope =
+                        exportScope === 'frame' && frames.length > 0
+                          ? 'frame'
+                          : hasSelection && exportScope === 'selection'
+                            ? 'selection'
+                            : 'all';
+                      const chosenFrameId =
+                        effectiveScope === 'frame' ? exportFrameId || frames[0]?.id : undefined;
                       setExportMenuOpen(false);
-                      onExportServerPng({ scale: exportScale, scope: effectiveScope });
+                      onExportServerPng({
+                        format: exportFormat,
+                        scale: exportScale,
+                        scope: effectiveScope,
+                        frameId: chosenFrameId,
+                      });
                     }}
                   >
-                    Export High-Res (Server)
+                    {exportFormat === 'png'
+                      ? 'Export High-Res (Server)'
+                      : `Export ${exportFormat.toUpperCase()} (Server)`}
                   </Button>
                 ) : null}
               </div>

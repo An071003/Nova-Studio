@@ -26,7 +26,7 @@ export type EditorCommand =
   | { type: 'createNode'; input: Omit<CreateNodeInput, 'createdBy'> }
   | { type: 'updateNodes'; patches: Array<{ id: string; patch: NodePatch }> }
   | { type: 'deleteNodes'; ids: string[] }
-  | { type: 'moveNodes'; ids: string[]; dx: number; dy: number }
+  | { type: 'moveNodes'; ids: string[]; dx: number; dy: number; autoReparent?: boolean }
   | {
       type: 'reorder';
       nodeId: string;
@@ -203,7 +203,9 @@ export class CommandBus {
           break;
         }
         case 'moveNodes': {
-          result.updatedIds.push(...this.handleMoveNodes(cmd.ids, cmd.dx, cmd.dy));
+          result.updatedIds.push(
+            ...this.handleMoveNodes(cmd.ids, cmd.dx, cmd.dy, cmd.autoReparent ?? false),
+          );
           break;
         }
         case 'reorder': {
@@ -276,7 +278,16 @@ export class CommandBus {
     if (!index) {
       const siblings = getSiblingsSorted(this.doc, pageId, parentId);
       const last = siblings[siblings.length - 1];
-      index = generateJitteredKeyBetween(last?.index ?? null, null, this.doc.clientID);
+      const parentMap = parentId ? nodes.get(parentId) : undefined;
+      const parentIdx =
+        typeof parentMap?.get('index') === 'string' ? (parentMap.get('index') as string) : null;
+      const lowerBound =
+        last?.index && parentIdx
+          ? last.index > parentIdx
+            ? last.index
+            : parentIdx
+          : (last?.index ?? parentIdx);
+      index = generateJitteredKeyBetween(lowerBound, null, this.doc.clientID);
     }
 
     const node = createDefaultNode({
@@ -332,7 +343,12 @@ export class CommandBus {
     return Array.from(toDelete);
   }
 
-  private handleMoveNodes(ids: string[], dx: number, dy: number): string[] {
+  private handleMoveNodes(
+    ids: string[],
+    dx: number,
+    dy: number,
+    autoReparent = false,
+  ): string[] {
     if (dx === 0 && dy === 0) {
       return [];
     }
@@ -356,6 +372,63 @@ export class CommandBus {
         updatedIds.push(id);
       }
     }
+
+    if (autoReparent) {
+      const refreshed = readAllNodesSorted(this.doc);
+      const byId = new Map(refreshed.map((n) => [n.id, n]));
+      const candidateFrames = refreshed.filter(
+        (n) => n.type === 'frame' && n.visible && !n.locked && !targetIds.has(n.id),
+      );
+
+      for (const rootId of ids) {
+        const node = byId.get(rootId);
+        if (!node || node.type === 'frame') continue;
+        // Skip if an ancestor is also being moved together
+        if (node.parentId && targetIds.has(node.parentId)) continue;
+        // Only auto-reparent top-level nodes or direct children of a frame (preserve explicit groups)
+        const currentParent = node.parentId ? byId.get(node.parentId) : null;
+        if (currentParent && currentParent.type !== 'frame') continue;
+
+        const cx = node.x + node.width / 2;
+        const cy = node.y + node.height / 2;
+        let containingFrame: CanvasNode | null = null;
+        for (let i = candidateFrames.length - 1; i >= 0; i -= 1) {
+          const frame = candidateFrames[i]!;
+          if (frame.pageId !== node.pageId) continue;
+          if (
+            cx >= frame.x &&
+            cx <= frame.x + frame.width &&
+            cy >= frame.y &&
+            cy <= frame.y + frame.height
+          ) {
+            containingFrame = frame;
+            break;
+          }
+        }
+
+        const nextParentId = containingFrame ? containingFrame.id : null;
+        if (nextParentId !== node.parentId) {
+          const nodeMap = nodes.get(node.id);
+          if (!nodeMap) continue;
+          nodeMap.set('parentId', nextParentId);
+          if (containingFrame) {
+            const siblings = getSiblingsSorted(this.doc, node.pageId, containingFrame.id).filter(
+              (s) => s.id !== node.id,
+            );
+            const lastIdx = siblings[siblings.length - 1]?.index ?? containingFrame.index;
+            const lowerBound = lastIdx > containingFrame.index ? lastIdx : containingFrame.index;
+            if (node.index <= lowerBound) {
+              nodeMap.set(
+                'index',
+                generateJitteredKeyBetween(lowerBound, null, this.doc.clientID),
+              );
+            }
+          }
+          nodeMap.set('updatedAt', now);
+        }
+      }
+    }
+
     return updatedIds;
   }
 

@@ -1,6 +1,76 @@
 import type { CanvasNode } from '@nova/shared';
 import { getNodeAABB, rectToAABB, type AABB, type Rect } from '../geometry/geometry.js';
 
+export interface MeasurementGuide {
+  orientation: 'horizontal' | 'vertical';
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  distance: number;
+}
+
+/**
+ * Computes pixel distance measurement lines between `selected` and `target` rects
+ * (Figma-style Alt-hover inspection): edge-to-edge gaps when separated, or inner
+ * padding distances when `selected` sits inside `target` (such as a parent Frame).
+ */
+export function computeMeasurements(selected: Rect, target: Rect): MeasurementGuide[] {
+  const s = rectToAABB(selected);
+  const t = rectToAABB(target);
+  const guides: MeasurementGuide[] = [];
+
+  const sMidX = (s.minX + s.maxX) / 2;
+  const sMidY = (s.minY + s.maxY) / 2;
+
+  const isInsideTarget =
+    s.minX >= t.minX - 0.5 &&
+    s.maxX <= t.maxX + 0.5 &&
+    s.minY >= t.minY - 0.5 &&
+    s.maxY <= t.maxY + 0.5;
+
+  if (isInsideTarget) {
+    const left = Math.round(s.minX - t.minX);
+    const right = Math.round(t.maxX - s.maxX);
+    const top = Math.round(s.minY - t.minY);
+    const bottom = Math.round(t.maxY - s.maxY);
+
+    if (left > 0) guides.push({ orientation: 'horizontal', x1: t.minX, y1: sMidY, x2: s.minX, y2: sMidY, distance: left });
+    if (right > 0) guides.push({ orientation: 'horizontal', x1: s.maxX, y1: sMidY, x2: t.maxX, y2: sMidY, distance: right });
+    if (top > 0) guides.push({ orientation: 'vertical', x1: sMidX, y1: t.minY, x2: sMidX, y2: s.minY, distance: top });
+    if (bottom > 0) guides.push({ orientation: 'vertical', x1: sMidX, y1: s.maxY, x2: sMidX, y2: t.maxY, distance: bottom });
+    return guides;
+  }
+
+  // Horizontal gap
+  if (s.maxX < t.minX) {
+    const dist = Math.round(t.minX - s.maxX);
+    if (dist > 0) {
+      guides.push({ orientation: 'horizontal', x1: s.maxX, y1: sMidY, x2: t.minX, y2: sMidY, distance: dist });
+    }
+  } else if (t.maxX < s.minX) {
+    const dist = Math.round(s.minX - t.maxX);
+    if (dist > 0) {
+      guides.push({ orientation: 'horizontal', x1: t.maxX, y1: sMidY, x2: s.minX, y2: sMidY, distance: dist });
+    }
+  }
+
+  // Vertical gap
+  if (s.maxY < t.minY) {
+    const dist = Math.round(t.minY - s.maxY);
+    if (dist > 0) {
+      guides.push({ orientation: 'vertical', x1: sMidX, y1: s.maxY, x2: sMidX, y2: t.minY, distance: dist });
+    }
+  } else if (t.maxY < s.minY) {
+    const dist = Math.round(s.minY - t.maxY);
+    if (dist > 0) {
+      guides.push({ orientation: 'vertical', x1: sMidX, y1: t.maxY, x2: sMidX, y2: s.minY, distance: dist });
+    }
+  }
+
+  return guides;
+}
+
 export const SNAP_SCREEN_THRESHOLD_PX = 6;
 
 export interface SnapGuide {

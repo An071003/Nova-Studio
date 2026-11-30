@@ -1,7 +1,12 @@
 import { Database } from '@hocuspocus/extension-database';
 import { Server, type Hocuspocus } from '@hocuspocus/server';
 import { initializeDocIfEmpty } from '@nova/editor-core';
-import { MAX_REALTIME_MESSAGE_BYTES, RoleSchema, type Role } from '@nova/shared';
+import {
+  COMMENTS_CHANNEL_PREFIX,
+  MAX_REALTIME_MESSAGE_BYTES,
+  RoleSchema,
+  type Role,
+} from '@nova/shared';
 import { Redis } from 'ioredis';
 import * as Y from 'yjs';
 import { z } from 'zod';
@@ -299,6 +304,19 @@ export function createRealtimeServer(
           return;
         }
 
+        if (channel.startsWith(COMMENTS_CHANNEL_PREFIX)) {
+          const projectId = channel.slice(COMMENTS_CHANNEL_PREFIX.length);
+          const candidateNames = [`project:${projectId}`, projectId];
+          const payload = JSON.stringify({ type: 'comments.changed', projectId });
+          for (const docName of candidateNames) {
+            const liveDoc = server.hocuspocus.documents.get(docName);
+            if (liveDoc) {
+              liveDoc.broadcastStateless(payload);
+            }
+          }
+          return;
+        }
+
         if (channel.startsWith(ROLE_CHANGE_CHANNEL_PREFIX)) {
           const channelWorkspaceId = channel.slice(ROLE_CHANGE_CHANNEL_PREFIX.length);
           void (async () => {
@@ -330,6 +348,7 @@ export function createRealtimeServer(
         `${RESTORE_CHANNEL_PREFIX}*`,
         `${ROLE_CHANGE_CHANNEL_PREFIX}*`,
         `${DOC_REQUEST_CHANNEL_PREFIX}*`,
+        `${COMMENTS_CHANNEL_PREFIX}*`,
       );
       redisSub = sub;
     }

@@ -61,12 +61,14 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
 
   private transformer: Konva.Transformer | null = null;
   private marqueeRect: Konva.Rect | null = null;
+  private frameLabelsGroup: Konva.Group | null = null;
   private draftGroup: Konva.Group | null = null;
   private guidesGroup: Konva.Group | null = null;
   private remoteSelectionsGroup: Konva.Group | null = null;
   private remoteCursorsGroup: Konva.Group | null = null;
 
   private readonly shapesById = new Map<string, Konva.Shape>();
+  private readonly frameClipGroups = new Map<string, Konva.Group>();
   private readonly imageCache = new Map<string, ImageCacheEntry>();
   private readonly cursorStates = new Map<number, CursorVisualState>();
 
@@ -140,6 +142,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
     });
     this.bgLayer.add(gridShape);
 
+    this.frameLabelsGroup = new Konva.Group({ listening: false });
     this.draftGroup = new Konva.Group({ listening: false });
     this.guidesGroup = new Konva.Group({ listening: false });
     this.remoteSelectionsGroup = new Konva.Group({ listening: false });
@@ -167,6 +170,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
     this.transformer.on('transformend', () => this.commitTransformerChanges());
 
     this.overlayLayer.add(
+      this.frameLabelsGroup,
       this.draftGroup,
       this.marqueeRect,
       this.guidesGroup,
@@ -238,8 +242,9 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
       this.upsertNodeShape(node);
     }
 
-    if (diff.orderChanged || diff.added.length > 0) {
-      this.syncZOrder();
+    if (diff.orderChanged || diff.added.length > 0 || diff.updated.length > 0 || diff.removed.length > 0) {
+      this.syncFrameClippingAndOrder();
+      this.syncFrameLabels();
     }
 
     this.syncTransformerNodes(this.editor.selection.getIds());
@@ -256,6 +261,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
 
     // Keep world-space overlay children aligned to viewport, while remote cursors stay in screen space
     for (const group of [
+      this.frameLabelsGroup,
       this.draftGroup,
       this.guidesGroup,
       this.remoteSelectionsGroup,
@@ -264,6 +270,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
       group?.position({ x: v.x, y: v.y });
       group?.scale({ x: v.zoom, y: v.zoom });
     }
+    this.syncFrameLabels();
     if (this.transformer) {
       // Transformer sits inside overlayLayer at default scale so handles transform shapes in sceneLayer accurately
       this.transformer.forceUpdate();
@@ -406,6 +413,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.shapesById.clear();
+    this.frameClipGroups.clear();
     this.cursorStates.clear();
     this.stage?.destroy();
     this.stage = null;
@@ -419,6 +427,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
     if (!this.sceneLayer) return;
     this.sceneLayer.destroyChildren();
     this.shapesById.clear();
+    this.frameClipGroups.clear();
 
     const nodes = this.editor.scene.getAllNodes(this.pageId);
     for (const node of nodes) {
@@ -429,6 +438,8 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
         loadedImage: this.getOrLoadImage(node),
       });
     }
+    this.syncFrameClippingAndOrder();
+    this.syncFrameLabels();
     this.sceneLayer.batchDraw();
   }
 
@@ -445,12 +456,157 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
     });
   }
 
-  private syncZOrder(): void {
-    const ordered = this.editor.scene.getAllNodes(this.pageId);
-    ordered.forEach((node, index) => {
-      const shape = this.shapesById.get(node.id);
-      shape?.zIndex(index);
+  private findClippingFrameAncestor(
+    node: CanvasNode,
+    byId: ReadonlyMap<string, CanvasNode>,
+  ): CanvasNode | null {
+    const seen = new Set<string>();
+    let parentId = node.parentId;
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      const parent = byId.get(parentId);
+      if (!parent) return null;
+      if (parent.type === 'frame' && parent.clipContent === true) {
+        return parent;
+      }
+      parentId = parent.parentId;
+    }
+    return null;
+  }
+
+  private updateClipGroupBounds(group: Konva.Group, frame: CanvasNode, dx = 0, dy = 0): void {
+    const x = frame.x + dx;
+    const y = frame.y + dy;
+    const w = Math.max(1, frame.width);
+    const h = Math.max(1, frame.height);
+    const r = Math.min(frame.cornerRadius ?? 0, w / 2, h / 2);
+    const rotRad = (frame.rotation * Math.PI) / 180;
+    group.setAttrs({
+      visible: frame.visible,
+      clipFunc: (ctx: Konva.Context) => {
+        ctx.save();
+        ctx.translate(x, y);
+        if (rotRad !== 0) {
+          ctx.rotate(rotRad);
+        }
+        ctx.beginPath();
+        if (r > 0) {
+          ctx.moveTo(r, 0);
+          ctx.lineTo(w - r, 0);
+          ctx.quadraticCurveTo(w, 0, w, r);
+          ctx.lineTo(w, h - r);
+          ctx.quadraticCurveTo(w, h, w - r, h);
+          ctx.lineTo(r, h);
+          ctx.quadraticCurveTo(0, h, 0, h - r);
+          ctx.lineTo(0, r);
+          ctx.quadraticCurveTo(0, 0, r, 0);
+        } else {
+          ctx.rect(0, 0, w, h);
+        }
+        ctx.closePath();
+        ctx.restore();
+      },
     });
+  }
+
+  private syncFrameClippingAndOrder(dragOffsets?: ReadonlyMap<string, Point>): void {
+    const sceneLayer = this.sceneLayer;
+    if (!sceneLayer) return;
+
+    const ordered = this.editor.scene.getAllNodes(this.pageId);
+    const byId = new Map(ordered.map((n) => [n.id, n]));
+
+    // Ensure clip groups exist for every clipping frame and remove stale ones
+    const activeClipFrameIds = new Set<string>();
+    for (const node of ordered) {
+      if (node.type === 'frame' && node.clipContent === true) {
+        activeClipFrameIds.add(node.id);
+        let clipGroup = this.frameClipGroups.get(node.id);
+        if (!clipGroup) {
+          clipGroup = new Konva.Group({ id: `clip-group-${node.id}`, name: 'nova-frame-clip' });
+          this.frameClipGroups.set(node.id, clipGroup);
+          sceneLayer.add(clipGroup);
+        }
+        const offset = dragOffsets?.get(node.id);
+        this.updateClipGroupBounds(clipGroup, node, offset?.x ?? 0, offset?.y ?? 0);
+      }
+    }
+
+    for (const [frameId, clipGroup] of Array.from(this.frameClipGroups.entries())) {
+      if (!activeClipFrameIds.has(frameId)) {
+        // Move any remaining shapes back to sceneLayer before destroying group
+        for (const child of clipGroup.getChildren().slice()) {
+          child.moveTo(sceneLayer);
+        }
+        clipGroup.destroy();
+        this.frameClipGroups.delete(frameId);
+      }
+    }
+
+    // Reparent shapes into their clipping frame group or sceneLayer and preserve paint order
+    const placedClipGroups = new Set<string>();
+    let layerCursor = 0;
+    const groupCursors = new Map<string, number>();
+
+    for (const node of ordered) {
+      const shape = this.shapesById.get(node.id);
+      if (!shape) continue;
+
+      const clipFrame = this.findClippingFrameAncestor(node, byId);
+      if (clipFrame) {
+        const clipGroup = this.frameClipGroups.get(clipFrame.id);
+        if (clipGroup) {
+          if (shape.getParent() !== clipGroup) {
+            shape.moveTo(clipGroup);
+          }
+          const gIdx = groupCursors.get(clipFrame.id) ?? 0;
+          shape.zIndex(gIdx);
+          groupCursors.set(clipFrame.id, gIdx + 1);
+          continue;
+        }
+      }
+
+      if (shape.getParent() !== sceneLayer) {
+        shape.moveTo(sceneLayer);
+      }
+      shape.zIndex(layerCursor);
+      layerCursor += 1;
+
+      if (node.type === 'frame' && activeClipFrameIds.has(node.id) && !placedClipGroups.has(node.id)) {
+        const clipGroup = this.frameClipGroups.get(node.id);
+        if (clipGroup) {
+          clipGroup.zIndex(layerCursor);
+          layerCursor += 1;
+          placedClipGroups.add(node.id);
+        }
+      }
+    }
+  }
+
+  private syncFrameLabels(dragOffsets?: ReadonlyMap<string, Point>): void {
+    const group = this.frameLabelsGroup;
+    if (!group) return;
+    group.destroyChildren();
+
+    const zoom = Math.max(0.1, this.editor.viewport.getState().zoom);
+    const fontSize = 11 / zoom;
+    const offsetY = 16 / zoom;
+
+    for (const node of this.editor.scene.getAllNodes(this.pageId)) {
+      if (node.type !== 'frame' || !node.visible) continue;
+      const offset = dragOffsets?.get(node.id);
+      group.add(
+        new Konva.Text({
+          x: node.x + (offset?.x ?? 0),
+          y: node.y + (offset?.y ?? 0) - offsetY,
+          text: node.name,
+          fontSize,
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fill: '#9AA0AE',
+          listening: false,
+        }),
+      );
+    }
   }
 
   private getOrLoadImage(node: CanvasNode): HTMLImageElement | null {
@@ -568,8 +724,17 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
         dragDy: offset?.y ?? 0,
         loadedImage: this.getOrLoadImage(node),
       });
+      if (node.type === 'frame' && node.clipContent === true) {
+        const clipGroup = this.frameClipGroups.get(node.id);
+        if (clipGroup) {
+          this.updateClipGroupBounds(clipGroup, node, offset?.x ?? 0, offset?.y ?? 0);
+        }
+      }
     }
     this.activeDragOffsetIds = nextActive;
+    if (dirtyIds.size > 0) {
+      this.syncFrameLabels(offsets);
+    }
 
     // Render draft shape while user draws rect/ellipse/line/text/frame
     if (this.draftGroup) {
@@ -620,6 +785,7 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
     // Render snap guides
     if (this.guidesGroup) {
       this.guidesGroup.destroyChildren();
+      // Render snap guides
       const guides = dragPreview?.guides ?? [];
       for (const guide of guides) {
         const points =
@@ -634,6 +800,48 @@ export class KonvaRenderer implements Renderer<HTMLElement, Uint8Array> {
             dash: [4, 3],
           }),
         );
+      }
+
+      // Render Alt-hover Smart Guide distance measurements (px)
+      const measurements = this.editor.tools.getMeasurementGuides();
+      if (measurements.length > 0) {
+        const invZoom = 1 / Math.max(0.1, this.editor.viewport.getState().zoom);
+        for (const m of measurements) {
+          this.guidesGroup.add(
+            new Konva.Line({
+              points: [m.x1, m.y1, m.x2, m.y2],
+              stroke: '#F43F5E',
+              strokeWidth: 1 * invZoom,
+            }),
+          );
+          const midX = (m.x1 + m.x2) / 2;
+          const midY = (m.y1 + m.y2) / 2;
+          const label = `${m.distance}`;
+          const pillW = Math.max(20, label.length * 6.5 + 8) * invZoom;
+          const pillH = 16 * invZoom;
+          this.guidesGroup.add(
+            new Konva.Rect({
+              x: midX - pillW / 2,
+              y: midY - pillH / 2,
+              width: pillW,
+              height: pillH,
+              cornerRadius: 3 * invZoom,
+              fill: '#F43F5E',
+            }),
+          );
+          this.guidesGroup.add(
+            new Konva.Text({
+              x: midX - pillW / 2,
+              y: midY - pillH / 2 + 2.5 * invZoom,
+              width: pillW,
+              align: 'center',
+              text: label,
+              fontSize: 10 * invZoom,
+              fontFamily: 'Inter, system-ui, sans-serif',
+              fill: '#FFFFFF',
+            }),
+          );
+        }
       }
     }
 

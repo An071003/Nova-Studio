@@ -1,4 +1,4 @@
-import type { CanvasNode } from '@nova/shared';
+import type { CanvasNode, FillGradient } from '@nova/shared';
 import Konva from 'konva';
 
 export type AssetUrlResolver = (assetId: string) => Promise<string | null> | string | null;
@@ -7,6 +7,94 @@ export interface ImageCacheEntry {
   url: string | null;
   element: HTMLImageElement | null;
   status: 'loading' | 'loaded' | 'error';
+}
+
+function buildGradientFillAttrs(
+  gradient: FillGradient | null | undefined,
+  width: number,
+  height: number,
+  solidFill: string | null,
+  fallbackColor?: string,
+): Record<string, unknown> {
+  if (gradient && gradient.stops.length >= 2) {
+    const colorStops: Array<number | string> = [];
+    for (const stop of gradient.stops) {
+      colorStops.push(stop.offset, stop.color);
+    }
+    const w = Math.max(1, width);
+    const h = Math.max(1, height);
+    if (gradient.type === 'radial') {
+      const cx = w / 2;
+      const cy = h / 2;
+      const radius = Math.max(w, h) / 2;
+      return {
+        fillEnabled: true,
+        fillPriority: 'radial-gradient',
+        fill: undefined,
+        fillRadialGradientStartPoint: { x: cx, y: cy },
+        fillRadialGradientEndPoint: { x: cx, y: cy },
+        fillRadialGradientStartRadius: 0,
+        fillRadialGradientEndRadius: radius,
+        fillRadialGradientColorStops: colorStops,
+      };
+    }
+    const rad = ((gradient.angle ?? 90) * Math.PI) / 180;
+    const dx = Math.cos(rad) * (w / 2);
+    const dy = Math.sin(rad) * (h / 2);
+    return {
+      fillEnabled: true,
+      fillPriority: 'linear-gradient',
+      fill: undefined,
+      fillLinearGradientStartPoint: { x: w / 2 - dx, y: h / 2 - dy },
+      fillLinearGradientEndPoint: { x: w / 2 + dx, y: h / 2 + dy },
+      fillLinearGradientColorStops: colorStops,
+    };
+  }
+
+  const resolved = solidFill ?? fallbackColor;
+  return {
+    fillPriority: 'color',
+    fill: resolved ?? undefined,
+    fillEnabled: resolved !== undefined && resolved !== null,
+  };
+}
+
+function applyEffectsToShape(shape: Konva.Shape, node: CanvasNode): void {
+  if (node.shadow) {
+    shape.setAttrs({
+      shadowEnabled: true,
+      shadowColor: node.shadow.color,
+      shadowBlur: node.shadow.blur,
+      shadowOffsetX: node.shadow.offsetX,
+      shadowOffsetY: node.shadow.offsetY,
+    });
+  } else {
+    shape.setAttrs({
+      shadowEnabled: false,
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+    });
+  }
+
+  const blur = node.blurRadius ?? 0;
+  if (blur > 0 && node.width > 0 && node.height > 0 && node.type !== 'group') {
+    shape.filters([Konva.Filters.Blur]);
+    shape.blurRadius(blur);
+    try {
+      shape.cache();
+    } catch {
+      // Headless/jsdom test environments without full 2D canvas context skip caching safely
+    }
+  } else {
+    if (shape.isCached()) {
+      shape.clearCache();
+    }
+    if (shape.filters()?.length) {
+      shape.filters([]);
+    }
+    shape.blurRadius(0);
+  }
 }
 
 export function createShapeForNode(node: CanvasNode): Konva.Shape {
@@ -65,30 +153,34 @@ export function applyNodeAttrsToShape(
   });
 
   if (node.type === 'rect') {
+    const w = Math.max(0, node.width);
+    const h = Math.max(0, node.height);
     (shape as Konva.Rect).setAttrs({
-      width: Math.max(0, node.width),
-      height: Math.max(0, node.height),
+      width: w,
+      height: h,
       cornerRadius: node.cornerRadius ?? 0,
-      fill: node.fill ?? undefined,
-      fillEnabled: node.fill !== null,
+      ...buildGradientFillAttrs(node.fillGradient, w, h, node.fill),
       stroke: node.stroke ?? undefined,
       strokeWidth: node.strokeWidth ?? 0,
       strokeEnabled: Boolean(node.stroke && node.strokeWidth > 0),
     });
+    applyEffectsToShape(shape, node);
     return;
   }
 
   if (node.type === 'frame') {
+    const w = Math.max(1, node.width);
+    const h = Math.max(1, node.height);
     (shape as Konva.Rect).setAttrs({
-      width: Math.max(1, node.width),
-      height: Math.max(1, node.height),
+      width: w,
+      height: h,
       cornerRadius: node.cornerRadius ?? 2,
-      fill: node.fill ?? '#FFFFFF',
-      fillEnabled: node.fill !== null,
+      ...buildGradientFillAttrs(node.fillGradient, w, h, node.fill, '#FFFFFF'),
       stroke: node.stroke ?? '#373D4A',
       strokeWidth: node.strokeWidth > 0 ? node.strokeWidth : 1,
       strokeEnabled: true,
     });
+    applyEffectsToShape(shape, node);
     return;
   }
 
@@ -100,12 +192,12 @@ export function applyNodeAttrsToShape(
       offsetY: -h / 2,
       radiusX: w / 2,
       radiusY: h / 2,
-      fill: node.fill ?? undefined,
-      fillEnabled: node.fill !== null,
+      ...buildGradientFillAttrs(node.fillGradient, w, h, node.fill),
       stroke: node.stroke ?? undefined,
       strokeWidth: node.strokeWidth ?? 0,
       strokeEnabled: Boolean(node.stroke && node.strokeWidth > 0),
     });
+    applyEffectsToShape(shape, node);
     return;
   }
 
@@ -118,6 +210,7 @@ export function applyNodeAttrsToShape(
       lineCap: 'round',
       lineJoin: 'round',
     });
+    applyEffectsToShape(shape, node);
     return;
   }
 
@@ -130,19 +223,22 @@ export function applyNodeAttrsToShape(
     const fontStyle = rawWeight === 'italic' ? 'italic' : isBold ? 'bold' : 'normal';
     const rawFamily = node.fontFamily ?? 'Inter';
     const fontFamily = rawFamily.includes(',') ? rawFamily : `${rawFamily}, system-ui, sans-serif`;
+    const w = Math.max(1, node.width);
+    const h = Math.max(1, node.height);
     (shape as Konva.Text).setAttrs({
-      width: Math.max(1, node.width),
-      height: Math.max(1, node.height),
+      width: w,
+      height: h,
       text: node.text ?? 'Text',
       fontFamily,
       fontSize: node.fontSize ?? 18,
       fontStyle,
       align: node.align ?? 'left',
       lineHeight: node.lineHeight ?? 1.25,
-      fill: node.fill ?? '#E8EAF0',
+      ...buildGradientFillAttrs(node.fillGradient, w, h, node.fill, '#E8EAF0'),
       stroke: node.stroke ?? undefined,
       strokeWidth: node.strokeWidth ?? 0,
     });
+    applyEffectsToShape(shape, node);
     return;
   }
 
@@ -157,6 +253,7 @@ export function applyNodeAttrsToShape(
       stroke: node.stroke ?? (opts?.loadedImage ? undefined : '#373D4A'),
       strokeWidth: opts?.loadedImage ? node.strokeWidth ?? 0 : Math.max(1, node.strokeWidth),
     });
+    applyEffectsToShape(shape, node);
     return;
   }
 

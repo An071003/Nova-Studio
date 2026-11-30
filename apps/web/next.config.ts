@@ -3,11 +3,12 @@ import type { NextConfig } from 'next';
 const isDev = process.env.NODE_ENV !== 'production';
 const webCsp = [
   "default-src 'self'",
-  `script-src 'self' 'unsafe-inline'${isDev ? " 'unsafe-eval'" : ''}`,
+  `script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'${isDev ? " 'unsafe-eval'" : ''}`,
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: http: https:",
+  "media-src 'self' data: blob: http: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' http: https: ws: wss:",
+  "connect-src 'self' http: https: ws: wss: blob: data:",
   "worker-src 'self' blob:",
   "object-src 'none'",
   "base-uri 'self'",
@@ -16,12 +17,26 @@ const webCsp = [
 ].join('; ');
 
 const nextConfig: NextConfig = {
-  transpilePackages: ['@nova/ui', '@nova/shared', '@nova/editor-core', '@nova/editor-konva'],
+  experimental: {
+    middlewareClientMaxBodySize: '80mb',
+  },
+  transpilePackages: [
+    '@nova/ui',
+    '@nova/shared',
+    '@nova/editor-core',
+    '@nova/editor-konva',
+    '@nova/scene3d-core',
+    '@nova/editor-three',
+  ],
   webpack: (config) => {
     config.resolve = config.resolve ?? {};
     config.resolve.alias = {
       ...(config.resolve.alias ?? {}),
       canvas: false,
+    };
+    config.experiments = {
+      ...(config.experiments ?? {}),
+      asyncWebAssembly: true,
     };
     return config;
   },

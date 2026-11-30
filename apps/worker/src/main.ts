@@ -2,6 +2,8 @@ import { PrismaClient } from '@prisma/client';
 import { createAssetWorker } from './asset-worker.js';
 import { getWorkerConfig } from './config.js';
 import { createExportWorker } from './export-worker.js';
+import { createGen3dWorker } from './gen3d-worker.js';
+import { createRender3dWorker } from './render3d-worker.js';
 import { createAutoVersionWorker } from './version-worker.js';
 
 async function main(): Promise<void> {
@@ -23,6 +25,8 @@ async function main(): Promise<void> {
 
   const assetWorker = createAssetWorker(s3Opts);
   const exportWorker = createExportWorker(s3Opts);
+  const gen3dWorker = createGen3dWorker({ ...s3Opts, prisma });
+  const render3dWorker = createRender3dWorker({ ...s3Opts, prisma });
   const autoVersionWorker = createAutoVersionWorker({
     redisUrl: config.redisUrl,
     prisma,
@@ -45,6 +49,8 @@ async function main(): Promise<void> {
       await Promise.all([
         assetWorker.close(),
         exportWorker.close(),
+        gen3dWorker.close(),
+        render3dWorker.close(),
         autoVersionWorker.close(),
       ]);
       await prisma.$disconnect();

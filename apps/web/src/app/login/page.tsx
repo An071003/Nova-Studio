@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { LoginSchema } from '@nova/shared';
 import { Button, Card, Input, PasswordInput } from '@nova/ui';
 import { NovaLogo } from '../../components/NovaLogo';
@@ -32,6 +32,12 @@ export default function LoginPage() {
   useEffect(() => {
     setNextPath(resolveSafeNextPath('/dashboard'));
   }, []);
+
+  const providersQuery = useQuery({
+    queryKey: ['auth-providers'],
+    queryFn: () => apiClient.getAuthProviders(),
+    staleTime: 60_000,
+  });
 
   const mutation = useMutation({
     mutationFn: () => apiClient.login({ email: email.trim().toLowerCase(), password }),
@@ -160,15 +166,54 @@ export default function LoginPage() {
               required
             />
 
+            <div className="flex justify-end -mt-2">
+              <Link
+                href="/forgot-password"
+                className="text-[12px] text-[var(--accent-2)] hover:underline"
+              >
+                Forgot password?
+              </Link>
+            </div>
+
             <Button
               type="submit"
               size="lg"
               loading={mutation.isPending}
-              className="w-full mt-2"
+              className="w-full mt-1"
             >
               {mutation.isPending ? 'Signing in…' : 'Sign in'}
             </Button>
           </form>
+
+          {providersQuery.data && (providersQuery.data.google || providersQuery.data.github) ? (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center gap-2 text-[11px] uppercase tracking-wider text-[var(--text-secondary)]">
+                <span className="h-px flex-1 bg-[var(--border)]" />
+                <span>Or continue with</span>
+                <span className="h-px flex-1 bg-[var(--border)]" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                {providersQuery.data.google ? (
+                  <a
+                    href={apiClient.getOAuthStartUrl('google')}
+                    data-testid="oauth-google-btn"
+                    className="h-9 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[13px] font-medium text-[var(--text-primary)] inline-flex items-center justify-center no-underline"
+                  >
+                    Google
+                  </a>
+                ) : null}
+                {providersQuery.data.github ? (
+                  <a
+                    href={apiClient.getOAuthStartUrl('github')}
+                    data-testid="oauth-github-btn"
+                    className="h-9 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-elevated)] hover:border-[var(--border-strong)] text-[13px] font-medium text-[var(--text-primary)] inline-flex items-center justify-center no-underline"
+                  >
+                    GitHub
+                  </a>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
           <footer className="text-[13px] text-[var(--text-secondary)] text-center pt-2 border-t border-[var(--border)]">
             New to NOVA STUDIO?{' '}

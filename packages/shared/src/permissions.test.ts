@@ -26,6 +26,8 @@ const EXPECTED_MATRIX: Record<Role, Record<PermissionAction, boolean>> = {
     'version.restore': true,
     'version.view': true,
     'project.export': true,
+    'comment.create': true,
+    'comment.resolve': true,
   },
   EDITOR: {
     'workspace.view': true,
@@ -44,6 +46,8 @@ const EXPECTED_MATRIX: Record<Role, Record<PermissionAction, boolean>> = {
     'version.restore': true,
     'version.view': true,
     'project.export': true,
+    'comment.create': true,
+    'comment.resolve': true,
   },
   VIEWER: {
     'workspace.view': true,
@@ -62,6 +66,8 @@ const EXPECTED_MATRIX: Record<Role, Record<PermissionAction, boolean>> = {
     'version.restore': false,
     'version.view': true,
     'project.export': true,
+    'comment.create': true,
+    'comment.resolve': false,
   },
 };
 

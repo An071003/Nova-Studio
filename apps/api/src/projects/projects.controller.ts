@@ -14,11 +14,13 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import {
+  CreateProjectFromTemplateSchema,
   CreateProjectSchema,
   CursorPaginationQuerySchema,
   UpdateProjectMemberSchema,
   UpdateProjectSchema,
   type CreateProjectDto,
+  type CreateProjectFromTemplateDto,
   type CursorPaginationQuery,
   type ProjectDetailResponse,
   type ProjectMemberDto,
@@ -53,6 +55,15 @@ export class ProjectsController {
     @Body(new ZodValidationPipe(CreateProjectSchema)) dto: CreateProjectDto,
   ): Promise<ProjectDetailResponse> {
     return this.projects.create(user.id, workspaceId, dto);
+  }
+
+  @Post('workspaces/:id/projects/from-template')
+  async createFromTemplate(
+    @CurrentUser() user: AuthUser,
+    @Param('id') workspaceId: string,
+    @Body(new ZodValidationPipe(CreateProjectFromTemplateSchema)) dto: CreateProjectFromTemplateDto,
+  ): Promise<ProjectDetailResponse> {
+    return this.projects.createFromTemplate(user.id, workspaceId, dto);
   }
 
   @Get('projects/:id')

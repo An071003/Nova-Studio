@@ -3,6 +3,7 @@
 import { can as canPermission, type VersionPreview } from '@nova/shared';
 import { ProjectShareDialog } from '../../../components/ProjectShareDialog';
 import { VersionHistoryDialog } from '../../../components/editor/VersionHistoryDialog';
+import { Studio3DWorkspace } from '../../../components/studio3d/Studio3DWorkspace';
 
 function bytesToBase64(bytes: Uint8Array): string {
   let binary = '';
@@ -37,6 +38,7 @@ import {
   type AllowedAssetMimeType,
   type AssetDto,
   type CanvasNode,
+  type FramePreset,
   type Point,
   type Role,
   type ToolId,
@@ -60,6 +62,7 @@ import { TopBar, type ExportActionOptions } from '../../../components/editor/Top
 import { LayersPanel } from '../../../components/editor/LayersPanel';
 import { PropertiesPanel } from '../../../components/editor/PropertiesPanel';
 import { CanvasStage } from '../../../components/editor/CanvasStage';
+import { CommentsOverlay } from '../../../components/editor/CommentsOverlay';
 import { StatusBar } from '../../../components/editor/StatusBar';
 
 export interface NovaEditorDebugHandle {
@@ -146,12 +149,42 @@ export default function ProjectEditorPage({
   const userName = user?.name;
   const avatarUrl = user?.avatarUrl ?? undefined;
   const loadedProjectId = project?.id;
+  const loadedProjectKind = project?.kind;
 
   const assetsQuery = useQuery({
     queryKey: ['project-assets', projectId],
     queryFn: () => apiClient.listProjectAssets(projectId),
     enabled: Boolean(loadedProjectId),
   });
+
+  const commentsQuery = useQuery({
+    queryKey: ['project-comments', projectId],
+    queryFn: () => apiClient.listProjectComments(projectId),
+    enabled: Boolean(loadedProjectId),
+  });
+
+  const [commentMode, setCommentMode] = useState(false);
+  const [commentsDrawerOpen, setCommentsDrawerOpen] = useState(false);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (loadedProjectKind === 'STUDIO_3D') return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT' || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === 'Escape' && commentMode) {
+        setCommentMode(false);
+      } else if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key.toLowerCase() === 'c') {
+        setCommentMode((prev) => !prev);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [commentMode, loadedProjectKind]);
 
   const resolveAssetUrl = useCallback(async (assetId: string): Promise<string | null> => {
     const cached = assetUrlCacheRef.current.get(assetId);
@@ -228,6 +261,8 @@ export default function ProjectEditorPage({
                   title: 'Project restored to another version',
                   tone: 'info',
                 });
+              } else if (parsed.type === 'comments.changed') {
+                void queryClient.invalidateQueries({ queryKey: ['project-comments', loadedProjectId] });
               } else if (parsed.type === 'role.changed') {
                 if (parsed.role === 'VIEWER' || parsed.role === null) {
                   setRealtimeReadOnly(true);
@@ -261,6 +296,11 @@ export default function ProjectEditorPage({
       if (cancelled) {
         await session?.destroy();
         await fallbackIdb?.destroy().catch(() => {});
+        return;
+      }
+
+      if (loadedProjectKind === 'STUDIO_3D') {
+        session?.connect();
         return;
       }
 
@@ -368,7 +408,7 @@ export default function ProjectEditorPage({
       void session?.destroy();
       void fallbackIdb?.destroy().catch(() => {});
     };
-  }, [doc, userId, userName, avatarUrl, loadedProjectId, queryClient]);
+  }, [doc, userId, userName, avatarUrl, loadedProjectId, loadedProjectKind, queryClient]);
 
   useEffect(() => {
     if (editor) {
@@ -449,7 +489,12 @@ export default function ProjectEditorPage({
     }
     const scale = opts?.scale ?? 1;
     const scope = opts?.scope ?? (selectedIds.length > 0 ? 'selection' : 'all');
-    const targetIds = scope === 'selection' && selectedIds.length > 0 ? selectedIds : undefined;
+    const targetIds =
+      scope === 'frame' && opts?.frameId
+        ? [opts.frameId]
+        : scope === 'selection' && selectedIds.length > 0
+          ? selectedIds
+          : undefined;
     setExporting(true);
     try {
       const dataUrl = await renderer.exportDataURL({
@@ -477,12 +522,16 @@ export default function ProjectEditorPage({
   const handleExportServerPng = async (opts: ExportActionOptions) => {
     setExporting(true);
     try {
+      const format = opts.format ?? 'png';
       const targetIds =
         opts.scope === 'selection' && selectedIds.length > 0 ? selectedIds : undefined;
+      const frameId = opts.scope === 'frame' ? opts.frameId : undefined;
       const stateBase64 = editor ? bytesToBase64(Y.encodeStateAsUpdate(editor.doc)) : undefined;
       const job = await apiClient.createProjectExport(projectId, {
-        format: 'png',
+        format,
         scale: opts.scale,
+        quality: 90,
+        ...(frameId ? { frameId } : {}),
         ...(targetIds ? { nodeIds: targetIds } : {}),
         ...(stateBase64 ? { stateBase64 } : {}),
       });
@@ -490,14 +539,14 @@ export default function ProjectEditorPage({
       if (job.url) {
         const res = await fetch(job.url);
         if (!res.ok) {
-          throw new Error('Failed to fetch rendered PNG');
+          throw new Error(`Failed to fetch rendered ${format.toUpperCase()}`);
         }
         const blob = await res.blob();
         const objectUrl = URL.createObjectURL(blob);
         try {
           triggerDownload(
             objectUrl,
-            `${getSafeProjectFilename()}${opts.scale > 1 ? `@${opts.scale}x` : ''}.png`,
+            `${getSafeProjectFilename()}${opts.scale > 1 ? `@${opts.scale}x` : ''}.${format}`,
           );
         } finally {
           window.setTimeout(() => URL.revokeObjectURL(objectUrl), 10_000);
@@ -506,7 +555,7 @@ export default function ProjectEditorPage({
 
       void queryClient.invalidateQueries({ queryKey: ['projects'] });
       pushToast({
-        title: `Rendered ${job.width ?? '?'}x${job.height ?? '?'} PNG`,
+        title: `Rendered ${job.width ?? '?'}x${job.height ?? '?'} ${format.toUpperCase()}`,
         tone: 'success',
       });
     } catch (err) {
@@ -518,6 +567,36 @@ export default function ProjectEditorPage({
       setExporting(false);
     }
   };
+
+  const handleCreateFramePreset = useCallback(
+    (preset: FramePreset) => {
+      if (!editor || readOnly) return;
+      const center = editor.viewport.screenToWorld({
+        x: (stageWrapperRef.current?.clientWidth || 1200) / 2,
+        y: (stageWrapperRef.current?.clientHeight || 800) / 2,
+      });
+      const res = editor.commands.execute({
+        type: 'createNode',
+        input: {
+          type: 'frame',
+          name: preset.label,
+          x: Math.round(center.x - preset.width / 2),
+          y: Math.round(center.y - preset.height / 2),
+          width: preset.width,
+          height: preset.height,
+          fill: '#FFFFFF',
+          stroke: '#373D4A',
+          strokeWidth: 1,
+          clipContent: true,
+        },
+      });
+      if (res.createdIds[0]) {
+        editor.selection.set([res.createdIds[0]]);
+        editor.tools.setTool('select');
+      }
+    },
+    [editor, readOnly],
+  );
 
   const selectedNodes = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]));
@@ -814,8 +893,66 @@ export default function ProjectEditorPage({
   }
 
   const isPreviewing = Boolean(previewSession);
-  const activeEditor = previewSession ? previewSession.editor : editor;
   const effectiveReadOnly = readOnly || isPreviewing;
+
+  if (project.kind === 'STUDIO_3D' && user) {
+    return (
+      <>
+        <Studio3DWorkspace
+          projectId={projectId}
+          projectName={project.name}
+          role={effectiveRole}
+          readOnly={effectiveReadOnly}
+          userId={user.id}
+          doc={doc}
+          connectionState={connectionState}
+          commentThreads={commentsQuery.data?.threads ?? []}
+          resolveAssetUrl={resolveAssetUrl}
+          onOpenShare={() => setShareOpen(true)}
+          onOpenVersions={() => setVersionsOpen(true)}
+          onCreateComment={async (input) => {
+            await apiClient.createCommentThread(projectId, input);
+            await queryClient.invalidateQueries({ queryKey: ['project-comments', projectId] });
+          }}
+          onReplyComment={async (threadId, body) => {
+            await apiClient.replyCommentThread(projectId, threadId, { body });
+            await queryClient.invalidateQueries({ queryKey: ['project-comments', projectId] });
+          }}
+          onResolveComment={async (threadId, resolved) => {
+            await apiClient.resolveCommentThread(projectId, threadId, { resolved });
+            await queryClient.invalidateQueries({ queryKey: ['project-comments', projectId] });
+          }}
+          onDeleteComment={async (threadId) => {
+            await apiClient.deleteCommentThread(projectId, threadId);
+            await queryClient.invalidateQueries({ queryKey: ['project-comments', projectId] });
+          }}
+        />
+        <ProjectShareDialog
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          projectId={projectId}
+          projectName={project.name}
+          canManageMembers={canPermission(effectiveRole, 'workspace.manage_members')}
+          currentUserId={user.id}
+        />
+        <VersionHistoryDialog
+          open={versionsOpen}
+          onClose={() => setVersionsOpen(false)}
+          projectId={projectId}
+          canCreateVersion={canPermission(effectiveRole, 'version.create')}
+          canRestoreVersion={canPermission(effectiveRole, 'version.restore')}
+          activePreviewVersionId={previewSession?.id ?? null}
+          getEncodedDocState={() => bytesToBase64(Y.encodeStateAsUpdate(doc))}
+          onPreviewVersion={startVersionPreview}
+          onVersionRestored={() => {
+            clearPreview();
+          }}
+        />
+      </>
+    );
+  }
+
+  const activeEditor = previewSession ? previewSession.editor : editor;
   const displayedNodes = previewSession ? previewSession.nodes : nodes;
   const followedCollaborator = followingUserId
     ? remotePresences.find((r) => r.presence.user.id === followingUserId)?.presence.user ?? null
@@ -832,6 +969,9 @@ export default function ProjectEditorPage({
         canUndo={isPreviewing ? false : historyState.canUndo}
         canRedo={isPreviewing ? false : historyState.canRedo}
         hasSelection={isPreviewing ? false : selectedIds.length > 0}
+        frames={displayedNodes
+          .filter((n) => n.type === 'frame' && n.visible)
+          .map((f) => ({ id: f.id, name: f.name, width: f.width, height: f.height }))}
         exporting={exporting}
         currentUser={
           user
@@ -860,6 +1000,12 @@ export default function ProjectEditorPage({
         }}
         onOpenShare={() => setShareOpen(true)}
         onOpenVersions={() => setVersionsOpen((v) => !v)}
+        commentMode={commentMode}
+        openCommentsCount={
+          (commentsQuery.data?.threads ?? []).filter((t) => !t.resolvedAt).length
+        }
+        onToggleCommentMode={() => setCommentMode((v) => !v)}
+        onToggleCommentsDrawer={() => setCommentsDrawerOpen((v) => !v)}
         onExportPng={handleExportPng}
         onExportServerPng={handleExportServerPng}
       />
@@ -979,17 +1125,56 @@ export default function ProjectEditorPage({
           onInsertAsset={(asset) => insertAssetOnCanvas(asset)}
         />
 
-        <main ref={stageWrapperRef} className="flex-1 min-w-0 min-h-0 flex">
+        <main ref={stageWrapperRef} className="relative flex-1 min-w-0 min-h-0 flex">
           {activeEditor ? (
-            <CanvasStage
-              editor={activeEditor}
-              zoom={viewport.zoom}
-              readOnly={effectiveReadOnly}
-              onRendererReady={handleRendererReady}
-              resolveAssetUrl={resolveAssetUrl}
-              onDropImageFile={(file, worldPoint) => void uploadAndInsertAsset(file, worldPoint)}
-              onDropProjectAsset={(asset, worldPoint) => insertAssetOnCanvas(asset, worldPoint)}
-            />
+            <>
+              <CanvasStage
+                editor={activeEditor}
+                zoom={viewport.zoom}
+                readOnly={effectiveReadOnly}
+                onRendererReady={handleRendererReady}
+                resolveAssetUrl={resolveAssetUrl}
+                onDropImageFile={(file, worldPoint) => void uploadAndInsertAsset(file, worldPoint)}
+                onDropProjectAsset={(asset, worldPoint) => insertAssetOnCanvas(asset, worldPoint)}
+              />
+              {!isPreviewing ? (
+                <CommentsOverlay
+                  threads={commentsQuery.data?.threads ?? []}
+                  nodes={displayedNodes}
+                  viewport={viewport}
+                  role={effectiveRole}
+                  currentUserId={user?.id}
+                  commentMode={commentMode}
+                  drawerOpen={commentsDrawerOpen}
+                  onCloseDrawer={() => setCommentsDrawerOpen(false)}
+                  onExitCommentMode={() => setCommentMode(false)}
+                  onCreateThread={async (input) => {
+                    await apiClient.createCommentThread(projectId, input);
+                    await queryClient.invalidateQueries({
+                      queryKey: ['project-comments', projectId],
+                    });
+                  }}
+                  onReplyThread={async (threadId, body) => {
+                    await apiClient.replyCommentThread(projectId, threadId, { body });
+                    await queryClient.invalidateQueries({
+                      queryKey: ['project-comments', projectId],
+                    });
+                  }}
+                  onResolveThread={async (threadId, resolved) => {
+                    await apiClient.resolveCommentThread(projectId, threadId, { resolved });
+                    await queryClient.invalidateQueries({
+                      queryKey: ['project-comments', projectId],
+                    });
+                  }}
+                  onDeleteThread={async (threadId) => {
+                    await apiClient.deleteCommentThread(projectId, threadId);
+                    await queryClient.invalidateQueries({
+                      queryKey: ['project-comments', projectId],
+                    });
+                  }}
+                />
+              ) : null}
+            </>
           ) : (
             <div className="flex-1 bg-[var(--bg-canvas)] flex items-center justify-center text-[13px] text-[var(--text-secondary)]">
               Initializing canvas…
@@ -1024,6 +1209,7 @@ export default function ProjectEditorPage({
             const res = editor.commands.execute({ type: 'ungroup', id: groupId });
             editor.selection.set(res.updatedIds);
           }}
+          onCreateFramePreset={handleCreateFramePreset}
         />
       </div>
 

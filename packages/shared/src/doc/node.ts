@@ -51,8 +51,44 @@ export const TOOL_IDS = [
 export const ToolIdSchema = z.enum(TOOL_IDS);
 export type ToolId = z.infer<typeof ToolIdSchema>;
 
+export interface FramePreset {
+  id: string;
+  label: string;
+  width: number;
+  height: number;
+}
+
+export const FRAME_PRESETS: readonly FramePreset[] = [
+  { id: 'instagram-post', label: 'Instagram Post', width: 1080, height: 1080 },
+  { id: 'desktop-hd', label: 'Desktop HD', width: 1920, height: 1080 },
+  { id: 'slide-16-9', label: 'Slide 16:9', width: 1280, height: 720 },
+  { id: 'mobile', label: 'Mobile', width: 390, height: 844 },
+  { id: 'social-banner', label: 'Social Banner', width: 1200, height: 628 },
+] as const;
+
 export const TextAlignSchema = z.enum(['left', 'center', 'right']);
 export type TextAlign = z.infer<typeof TextAlignSchema>;
+
+export const GradientStopSchema = z.object({
+  offset: z.number().finite().min(0).max(1),
+  color: z.string().min(1),
+});
+export type GradientStop = z.infer<typeof GradientStopSchema>;
+
+export const FillGradientSchema = z.object({
+  type: z.enum(['linear', 'radial']),
+  angle: z.number().finite().default(90),
+  stops: z.array(GradientStopSchema).min(2).max(8),
+});
+export type FillGradient = z.infer<typeof FillGradientSchema>;
+
+export const DropShadowSchema = z.object({
+  color: z.string().min(1).default('#00000080'),
+  blur: z.number().finite().min(0).max(200).default(12),
+  offsetX: z.number().finite().default(0),
+  offsetY: z.number().finite().default(4),
+});
+export type DropShadow = z.infer<typeof DropShadowSchema>;
 
 export const CanvasNodeSchema = z.object({
   id: z.string().min(1),
@@ -69,9 +105,13 @@ export const CanvasNodeSchema = z.object({
   opacity: z.number().finite().min(0).max(1).default(1),
   visible: z.boolean().default(true),
   locked: z.boolean().default(false),
+  clipContent: z.boolean().optional(),
   fill: z.string().nullable().default('#7C5CFF'),
+  fillGradient: FillGradientSchema.nullable().optional(),
   stroke: z.string().nullable().default(null),
   strokeWidth: z.number().finite().min(0).default(0),
+  shadow: DropShadowSchema.nullable().optional(),
+  blurRadius: z.number().finite().min(0).max(100).optional(),
   cornerRadius: z.number().finite().min(0).optional(),
   points: z.array(z.number().finite()).optional(),
   text: z.string().optional(),

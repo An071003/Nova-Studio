@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NOVA STUDIO</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        background: radial-gradient(circle at 20% 20%, #1d1636 0%, #0f1117 55%, #090b10 100%);
+        color: #f8fafc;
+      }
+      .card {
+        width: min(520px, 92vw);
+        border: 1px solid rgba(124, 92, 255, 0.35);
+        background: rgba(20, 23, 34, 0.92);
+        border-radius: 16px;
+        padding: 28px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 20px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      .logo {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: linear-gradient(135deg, #7c5cff, #22d3ee);
+        display: grid;
+        place-items: center;
+        font-weight: 800;
+        color: #fff;
+      }
+      .sub {
+        margin: 8px 0 20px;
+        color: #94a3b8;
+        font-size: 13px;
+        line-height: 1.5;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        padding: 8px 12px;
+        border-radius: 8px;
+        background: rgba(15, 17, 23, 0.7);
+        margin-bottom: 8px;
+        font-size: 12.5px;
+      }
+      .badge-ok { color: #34d399; font-weight: 600; }
+      .badge-warn { color: #fbbf24; font-weight: 600; }
+      .controls {
+        margin-top: 18px;
+        display: flex;
+        gap: 8px;
+      }
+      input {
+        flex: 1;
+        background: #0b0d14;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+        border-radius: 8px;
+        padding: 10px 12px;
+        color: #f8fafc;
+        font-size: 13px;
+      }
+      button {
+        border: 0;
+        border-radius: 8px;
+        background: linear-gradient(135deg, #7c5cff, #6366f1);
+        color: #fff;
+        font-weight: 600;
+        padding: 10px 16px;
+        cursor: pointer;
+        font-size: 13px;
+      }
+      .status {
+        margin-top: 12px;
+        font-size: 12px;
+        color: #cbd5e1;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="brand">
+        <div class="logo">N</div>
+        <span>NOVA STUDIO DESKTOP</span>
+      </div>
+      <p class="sub">
+        Collaborative 2D + 3D AI &amp; Film Engine native shell. Detecting local render tools and connecting to NOVA Web Studio…
+      </p>
+      <div class="row"><span>FFmpeg</span><span id="ffmpeg-st" class="badge-warn">Checking…</span></div>
+      <div class="row"><span>Blender</span><span id="blender-st" class="badge-warn">Checking…</span></div>
+      <div class="row"><span>Ollama</span><span id="ollama-st" class="badge-warn">Checking…</span></div>
+      <div class="row"><span>Projects Dir</span><span id="dir-st" style="color:#cbd5e1;max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Checking…</span></div>
+      <div class="controls">
+        <input id="server-url" type="url" value="http://localhost:3000" aria-label="NOVA Studio Server URL" />
+        <button id="launch-btn" type="button">Launch</button>
+      </div>
+      <div id="status-msg" class="status">Connecting to http://localhost:3000…</div>
+    </main>
+    <script>
+      const urlInput = document.getElementById('server-url');
+      const statusEl = document.getElementById('status-msg');
+      const saved = localStorage.getItem('nova.serverUrl');
+      if (saved) urlInput.value = saved;
+
+      async function invokeTauri(cmd) {
+        const internals = window.__TAURI_INTERNALS__;
+        if (internals && typeof internals.invoke === 'function') {
+          return internals.invoke(cmd, {});
+        }
+        return null;
+      }
+
+      async function probeTools() {
+        try {
+          const tools = await invokeTauri('detect_local_tools');
+          if (tools) {
+            const ff = document.getElementById('ffmpeg-st');
+            ff.textContent = tools.ffmpegInstalled ? 'Ready' : 'Not found';
+            ff.className = tools.ffmpegInstalled ? 'badge-ok' : 'badge-warn';
+
+            const bl = document.getElementById('blender-st');
+            bl.textContent = tools.blenderInstalled ? (tools.blenderVersion || 'Ready') : 'Not installed';
+            bl.className = tools.blenderInstalled ? 'badge-ok' : 'badge-warn';
+
+            const ol = document.getElementById('ollama-st');
+            ol.textContent = tools.ollamaReachable ? 'Online' : 'Offline';
+            ol.className = tools.ollamaReachable ? 'badge-ok' : 'badge-warn';
+          }
+          const dir = await invokeTauri('get_default_projects_dir');
+          if (dir) document.getElementById('dir-st').textContent = dir;
+        } catch {
+          // Ignore outside Tauri runtime
+        }
+      }
+
+      async function connect() {
+        const target = urlInput.value.trim().replace(/\/+$/, '') || 'http://localhost:3000';
+        localStorage.setItem('nova.serverUrl', target);
+        statusEl.textContent = 'Checking ' + target + '…';
+        try {
+          await fetch(target + '/login', { mode: 'no-cors', cache: 'no-store' });
+          statusEl.textContent = 'Connected! Launching NOVA STUDIO…';
+          window.location.replace(target);
+        } catch {
+          statusEl.textContent = 'Server offline at ' + target + '. Start web server or enter another URL and click Launch.';
+        }
+      }
+
+      document.getElementById('launch-btn').addEventListener('click', connect);
+      probeTools();
+      connect();
+    </script>
+  </body>
+</html>

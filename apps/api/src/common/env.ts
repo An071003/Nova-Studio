@@ -22,6 +22,13 @@ export interface ApiEnv {
   jwtRefreshSecret: string;
   realtimeJwtSecret: string;
   corsOrigins: string[];
+  smtpHost: string;
+  smtpPort: number;
+  smtpFrom: string;
+  googleClientId?: string;
+  googleClientSecret?: string;
+  githubClientId?: string;
+  githubClientSecret?: string;
 }
 
 export function getApiEnv(): ApiEnv {
@@ -47,5 +54,12 @@ export function getApiEnv(): ApiEnv {
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean),
+    smtpHost: process.env.SMTP_HOST ?? '127.0.0.1',
+    smtpPort: Number(process.env.SMTP_PORT ?? 1025),
+    smtpFrom: process.env.SMTP_FROM ?? 'NOVA STUDIO <no-reply@nova.dev>',
+    googleClientId: process.env.GOOGLE_CLIENT_ID || undefined,
+    googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || undefined,
+    githubClientId: process.env.GITHUB_CLIENT_ID || undefined,
+    githubClientSecret: process.env.GITHUB_CLIENT_SECRET || undefined,
   };
 }

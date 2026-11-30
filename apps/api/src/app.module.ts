@@ -3,6 +3,9 @@ import { APP_GUARD } from '@nestjs/core';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { AuthModule } from './auth/auth.module';
 import { AssetsModule } from './assets/assets.module';
+import { CommentsModule } from './comments/comments.module';
+import { ShareModule } from './share/share.module';
+import { Studio3DModule } from './studio3d/studio3d.module';
 import { RedisThrottlerStorage } from './common/redis-throttler.storage';
 import { ExportsModule } from './exports/exports.module';
 import { HealthController } from './health/health.controller';
@@ -32,6 +35,9 @@ import { WorkspacesModule } from './workspaces/workspaces.module';
     VersionsModule,
     AssetsModule,
     ExportsModule,
+    CommentsModule,
+    ShareModule,
+    Studio3DModule,
   ],
   controllers: [HealthController],
   providers: [

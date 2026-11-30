@@ -3,7 +3,7 @@
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { Group, Ungroup } from 'lucide-react';
 import type { AlignMode, NodePatch } from '@nova/editor-core';
-import type { CanvasNode, ViewportState } from '@nova/shared';
+import { FRAME_PRESETS, type CanvasNode, type FramePreset, type ViewportState } from '@nova/shared';
 import { Button } from '@nova/ui';
 import { normalizeHexColor, toColorInputValue } from './color-utils';
 
@@ -18,6 +18,7 @@ export interface PropertiesPanelProps {
   onDistribute: (axis: 'horizontal' | 'vertical') => void;
   onGroup: () => void;
   onUngroup: (groupId: string) => void;
+  onCreateFramePreset?: (preset: FramePreset) => void;
 }
 
 function NumericField({
@@ -148,6 +149,7 @@ export function PropertiesPanel({
   onDistribute,
   onGroup,
   onUngroup,
+  onCreateFramePreset,
 }: PropertiesPanelProps) {
   const fillInputId = useId();
   const fillHexId = useId();
@@ -211,7 +213,34 @@ export function PropertiesPanel({
             <p>
               <kbd className="font-mono text-[var(--text-primary)]">Ctrl/Cmd + G</kbd> group
             </p>
+            <p>
+              <kbd className="font-mono text-[var(--text-primary)]">Alt</kbd> + hover to measure
+            </p>
           </div>
+
+          {!readOnly && onCreateFramePreset ? (
+            <div className="rounded-[var(--radius-panel)] border border-[var(--border)] p-3 flex flex-col gap-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Add Frame Preset
+              </p>
+              <div className="flex flex-col gap-1">
+                {FRAME_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    data-testid={`frame-preset-${preset.id}`}
+                    onClick={() => onCreateFramePreset(preset)}
+                    className="w-full h-8 px-2.5 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-app)] hover:border-[var(--accent)] text-[12px] text-[var(--text-primary)] flex items-center justify-between cursor-pointer transition-colors"
+                  >
+                    <span className="truncate">{preset.label}</span>
+                    <span className="text-[11px] font-mono text-[var(--text-secondary)]">
+                      {preset.width}×{preset.height}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <>
@@ -402,6 +431,44 @@ export function PropertiesPanel({
                 onCommit={(cornerRadius) => patchSelection({ cornerRadius })}
               />
             ) : null}
+
+            {primary.type === 'frame' ? (
+              <div className="flex flex-col gap-2 pt-1">
+                <label className="flex items-center justify-between gap-2 text-[12px] text-[var(--text-primary)] cursor-pointer select-none">
+                  <span>Clip content</span>
+                  <input
+                    type="checkbox"
+                    data-testid="frame-clip-checkbox"
+                    disabled={readOnly}
+                    checked={primary.clipContent === true}
+                    onChange={(e) => patchSelection({ clipContent: e.target.checked })}
+                    className="h-4 w-4 accent-[var(--accent)] cursor-pointer disabled:opacity-50"
+                  />
+                </label>
+                {!readOnly ? (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-[var(--text-secondary)] uppercase tracking-wider">
+                      Resize preset
+                    </span>
+                    <div className="grid grid-cols-2 gap-1">
+                      {FRAME_PRESETS.slice(0, 4).map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() =>
+                            patchSelection({ width: preset.width, height: preset.height })
+                          }
+                          className="h-7 px-2 rounded-[var(--radius-control)] border border-[var(--border)] bg-[var(--bg-app)] hover:border-[var(--accent)] text-[11px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] truncate cursor-pointer"
+                          title={`${preset.label} (${preset.width}×${preset.height})`}
+                        >
+                          {preset.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
           </section>
 
           {/* Appearance */}
@@ -411,7 +478,7 @@ export function PropertiesPanel({
             </h3>
 
             {/* Fill */}
-            <div className="flex flex-col gap-1">
+            <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
                 <label
                   htmlFor={fillHexId}
@@ -424,49 +491,167 @@ export function PropertiesPanel({
                     type="button"
                     onClick={() =>
                       patchSelection({
-                        fill: primary.fill ? null : normalizeHexColor(null, '--accent'),
+                        fill: primary.fill || primary.fillGradient ? null : normalizeHexColor(null, '--accent'),
+                        fillGradient: null,
                       })
                     }
                     className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
                   >
-                    {primary.fill ? 'Clear' : 'Add fill'}
+                    {primary.fill || primary.fillGradient ? 'Clear' : 'Add fill'}
                   </button>
                 ) : null}
               </div>
-              <div className="flex items-center gap-2">
-                <input
-                  id={fillInputId}
-                  aria-label="Fill color picker"
-                  type="color"
-                  disabled={readOnly}
-                  value={toColorInputValue(primary.fill)}
-                  onChange={(e) => {
-                    setFillText(e.target.value);
-                    patchSelection({ fill: e.target.value });
-                  }}
-                  className="w-8 h-8 rounded border border-[var(--border)] bg-transparent cursor-pointer shrink-0 disabled:opacity-50"
-                />
-                <input
-                  id={fillHexId}
-                  aria-label="Fill hex"
-                  type="text"
-                  disabled={readOnly}
-                  placeholder="none"
-                  value={fillText}
-                  onChange={(e) => setFillText(e.target.value)}
-                  onBlur={() => {
-                    const trimmed = fillText.trim();
-                    if (!trimmed) {
-                      patchSelection({ fill: null });
-                    } else if (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(trimmed)) {
-                      patchSelection({ fill: trimmed });
-                    } else {
-                      setFillText(primary.fill ?? '');
-                    }
-                  }}
-                  className="flex-1 min-w-0 h-8 px-2 rounded-[var(--radius-control)] bg-[var(--bg-app)] border border-[var(--border)] text-[12px] font-mono text-[var(--text-primary)] disabled:opacity-50"
-                />
-              </div>
+
+              {!readOnly && primary.type !== 'line' && primary.type !== 'image' ? (
+                <div className="grid grid-cols-3 gap-1" role="group" aria-label="Fill mode">
+                  {(['solid', 'linear', 'radial'] as const).map((mode) => {
+                    const currentMode = primary.fillGradient ? primary.fillGradient.type : 'solid';
+                    const active = currentMode === mode;
+                    return (
+                      <button
+                        key={mode}
+                        type="button"
+                        data-testid={`fill-mode-${mode}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (mode === 'solid') {
+                            patchSelection({
+                              fillGradient: null,
+                              fill:
+                                primary.fill ??
+                                primary.fillGradient?.stops[0]?.color ??
+                                normalizeHexColor(null, '--accent'),
+                            });
+                          } else {
+                            const startColor =
+                              primary.fillGradient?.stops[0]?.color ??
+                              primary.fill ??
+                              '#7C5CFF';
+                            const endColor =
+                              primary.fillGradient?.stops[1]?.color ?? '#22D3EE';
+                            patchSelection({
+                              fillGradient: {
+                                type: mode,
+                                angle: primary.fillGradient?.angle ?? 135,
+                                stops: [
+                                  { offset: 0, color: startColor },
+                                  { offset: 1, color: endColor },
+                                ],
+                              },
+                            });
+                          }
+                        }}
+                        className={`h-6 rounded-[var(--radius-control)] border text-[11px] capitalize cursor-pointer ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-[var(--text-primary)]'
+                            : 'border-[var(--border)] bg-[var(--bg-app)] text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : null}
+
+              {primary.fillGradient ? (
+                <div className="flex flex-col gap-2 pt-1">
+                  <div className="grid grid-cols-2 gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        aria-label="Gradient start color"
+                        type="color"
+                        disabled={readOnly}
+                        value={toColorInputValue(primary.fillGradient.stops[0]?.color ?? '#7C5CFF')}
+                        onChange={(e) => {
+                          const g = primary.fillGradient!;
+                          const nextStops = g.stops.map((s, idx) =>
+                            idx === 0 ? { ...s, color: e.target.value } : s,
+                          );
+                          patchSelection({ fillGradient: { ...g, stops: nextStops } });
+                        }}
+                        className="w-7 h-7 rounded border border-[var(--border)] bg-transparent cursor-pointer shrink-0 disabled:opacity-50"
+                      />
+                      <span className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                        Start
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        aria-label="Gradient end color"
+                        type="color"
+                        disabled={readOnly}
+                        value={toColorInputValue(
+                          primary.fillGradient.stops[primary.fillGradient.stops.length - 1]?.color ??
+                            '#22D3EE',
+                        )}
+                        onChange={(e) => {
+                          const g = primary.fillGradient!;
+                          const lastIdx = g.stops.length - 1;
+                          const nextStops = g.stops.map((s, idx) =>
+                            idx === lastIdx ? { ...s, color: e.target.value } : s,
+                          );
+                          patchSelection({ fillGradient: { ...g, stops: nextStops } });
+                        }}
+                        className="w-7 h-7 rounded border border-[var(--border)] bg-transparent cursor-pointer shrink-0 disabled:opacity-50"
+                      />
+                      <span className="text-[11px] font-mono text-[var(--text-secondary)] truncate">
+                        End
+                      </span>
+                    </div>
+                  </div>
+                  {primary.fillGradient.type === 'linear' ? (
+                    <NumericField
+                      label="Gradient angle"
+                      value={primary.fillGradient.angle ?? 90}
+                      min={0}
+                      max={360}
+                      suffix="°"
+                      disabled={readOnly}
+                      onCommit={(angle) =>
+                        patchSelection({
+                          fillGradient: { ...primary.fillGradient!, angle },
+                        })
+                      }
+                    />
+                  ) : null}
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <input
+                    id={fillInputId}
+                    aria-label="Fill color picker"
+                    type="color"
+                    disabled={readOnly}
+                    value={toColorInputValue(primary.fill)}
+                    onChange={(e) => {
+                      setFillText(e.target.value);
+                      patchSelection({ fill: e.target.value });
+                    }}
+                    className="w-8 h-8 rounded border border-[var(--border)] bg-transparent cursor-pointer shrink-0 disabled:opacity-50"
+                  />
+                  <input
+                    id={fillHexId}
+                    aria-label="Fill hex"
+                    type="text"
+                    disabled={readOnly}
+                    placeholder="none"
+                    value={fillText}
+                    onChange={(e) => setFillText(e.target.value)}
+                    onBlur={() => {
+                      const trimmed = fillText.trim();
+                      if (!trimmed) {
+                        patchSelection({ fill: null });
+                      } else if (/^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/.test(trimmed)) {
+                        patchSelection({ fill: trimmed });
+                      } else {
+                        setFillText(primary.fill ?? '');
+                      }
+                    }}
+                    className="flex-1 min-w-0 h-8 px-2 rounded-[var(--radius-control)] bg-[var(--bg-app)] border border-[var(--border)] text-[12px] font-mono text-[var(--text-primary)] disabled:opacity-50"
+                  />
+                </div>
+              )}
             </div>
 
             {/* Stroke */}
@@ -542,6 +727,87 @@ export function PropertiesPanel({
                 onCommit={(strokeWidth) => patchSelection({ strokeWidth })}
               />
             </div>
+          </section>
+
+          {/* Effects: Drop Shadow & Layer Blur */}
+          <section aria-label="Effects" className="flex flex-col gap-2.5 border-t border-[var(--border)] pt-3">
+            <div className="flex items-center justify-between">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+                Effects
+              </h3>
+              {!readOnly ? (
+                <button
+                  type="button"
+                  data-testid="effect-shadow-toggle"
+                  onClick={() =>
+                    patchSelection({
+                      shadow: primary.shadow
+                        ? null
+                        : { color: '#00000080', blur: 16, offsetX: 0, offsetY: 6 },
+                    })
+                  }
+                  className="text-[11px] text-[var(--accent)] hover:underline cursor-pointer"
+                >
+                  {primary.shadow ? 'Remove shadow' : 'Add shadow'}
+                </button>
+              ) : null}
+            </div>
+
+            {primary.shadow ? (
+              <div className="flex flex-col gap-2 rounded-[var(--radius-control)] bg-[var(--bg-app)] border border-[var(--border)] p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-[var(--text-secondary)]">Shadow color</span>
+                  <input
+                    aria-label="Shadow color"
+                    type="color"
+                    disabled={readOnly}
+                    value={toColorInputValue(primary.shadow.color.slice(0, 7))}
+                    onChange={(e) =>
+                      patchSelection({
+                        shadow: { ...primary.shadow!, color: `${e.target.value}80` },
+                      })
+                    }
+                    className="w-7 h-6 rounded border border-[var(--border)] bg-transparent cursor-pointer disabled:opacity-50"
+                  />
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  <NumericField
+                    label="Blur"
+                    value={primary.shadow.blur}
+                    min={0}
+                    max={200}
+                    disabled={readOnly}
+                    onCommit={(blur) => patchSelection({ shadow: { ...primary.shadow!, blur } })}
+                  />
+                  <NumericField
+                    label="X"
+                    value={primary.shadow.offsetX}
+                    disabled={readOnly}
+                    onCommit={(offsetX) =>
+                      patchSelection({ shadow: { ...primary.shadow!, offsetX } })
+                    }
+                  />
+                  <NumericField
+                    label="Y"
+                    value={primary.shadow.offsetY}
+                    disabled={readOnly}
+                    onCommit={(offsetY) =>
+                      patchSelection({ shadow: { ...primary.shadow!, offsetY } })
+                    }
+                  />
+                </div>
+              </div>
+            ) : null}
+
+            <NumericField
+              label="Layer blur"
+              value={primary.blurRadius ?? 0}
+              min={0}
+              max={100}
+              suffix="px"
+              disabled={readOnly}
+              onCommit={(blurRadius) => patchSelection({ blurRadius })}
+            />
           </section>
 
           {/* Typography (only single text selection) */}

@@ -3,6 +3,8 @@ import {
   DEFAULT_PAGE_ID,
   DOC_SCHEMA_VERSION,
   type CanvasNode,
+  type DropShadow,
+  type FillGradient,
   type NodeType,
 } from '@nova/shared';
 import { nanoid } from 'nanoid';
@@ -42,9 +44,13 @@ export type CreateNodeInput = {
   opacity?: number;
   visible?: boolean;
   locked?: boolean;
+  clipContent?: boolean;
   fill?: string | null;
+  fillGradient?: FillGradient | null;
   stroke?: string | null;
   strokeWidth?: number;
+  shadow?: DropShadow | null;
+  blurRadius?: number;
   cornerRadius?: number;
   points?: number[];
   text?: string;
@@ -185,6 +191,12 @@ export function createDefaultNode(input: CreateNodeInput & { index: string }): C
     base.cornerRadius = input.cornerRadius;
   }
 
+  if (type === 'frame') {
+    base.clipContent = input.clipContent ?? true;
+  } else if (input.clipContent !== undefined) {
+    base.clipContent = input.clipContent;
+  }
+
   if (type === 'line') {
     base.points = input.points ?? [0, 0, base.width, 0];
   } else if (input.points !== undefined) {
@@ -205,6 +217,16 @@ export function createDefaultNode(input: CreateNodeInput & { index: string }): C
     if (input.fontWeight !== undefined) base.fontWeight = input.fontWeight;
     if (input.align !== undefined) base.align = input.align;
     if (input.lineHeight !== undefined) base.lineHeight = input.lineHeight;
+  }
+
+  if (input.fillGradient !== undefined) {
+    base.fillGradient = input.fillGradient;
+  }
+  if (input.shadow !== undefined) {
+    base.shadow = input.shadow;
+  }
+  if (input.blurRadius !== undefined) {
+    base.blurRadius = input.blurRadius;
   }
 
   if (input.assetId !== undefined) {
@@ -239,6 +261,23 @@ export function writeNodeToMap(nodeMap: Y.Map<unknown>, node: CanvasNode): void 
   nodeMap.set('createdBy', node.createdBy);
   nodeMap.set('updatedAt', node.updatedAt);
 
+  if (node.clipContent !== undefined) nodeMap.set('clipContent', node.clipContent);
+  if (node.fillGradient !== undefined) {
+    nodeMap.set(
+      'fillGradient',
+      node.fillGradient
+        ? {
+            type: node.fillGradient.type,
+            angle: node.fillGradient.angle,
+            stops: node.fillGradient.stops.map((s) => ({ offset: s.offset, color: s.color })),
+          }
+        : null,
+    );
+  }
+  if (node.shadow !== undefined) {
+    nodeMap.set('shadow', node.shadow ? { ...node.shadow } : null);
+  }
+  if (node.blurRadius !== undefined) nodeMap.set('blurRadius', node.blurRadius);
   if (node.cornerRadius !== undefined) nodeMap.set('cornerRadius', node.cornerRadius);
   if (node.points !== undefined) nodeMap.set('points', [...node.points]);
   if (node.fontFamily !== undefined) nodeMap.set('fontFamily', node.fontFamily);

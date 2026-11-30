@@ -185,10 +185,18 @@ export interface RenderedSvgScene {
 function renderNodeSvg(
   node: CanvasNode,
   embeddedImages?: ReadonlyMap<string, string>,
+  effectIds?: { gradientId?: string; filterId?: string },
 ): string {
   const rotationAttr =
     node.rotation !== 0 ? ` transform="translate(${node.x} ${node.y}) rotate(${node.rotation})"` : ` transform="translate(${node.x} ${node.y})"`;
   const opacityAttr = node.opacity !== 1 ? ` opacity="${node.opacity}"` : '';
+  const filterAttr = effectIds?.filterId ? ` filter="url(#${effectIds.filterId})"` : '';
+  const resolveFill = (fallback: string) =>
+    effectIds?.gradientId
+      ? `url(#${effectIds.gradientId})`
+      : node.fill
+        ? escapeAttr(node.fill)
+        : fallback;
 
   if (node.type === 'group') {
     return '';
@@ -198,20 +206,24 @@ function renderNodeSvg(
     const w = Math.max(0, node.width);
     const h = Math.max(0, node.height);
     const rx = node.cornerRadius ?? 0;
-    const fill = node.fill ? escapeAttr(node.fill) : 'none';
+    const fill = resolveFill('none');
     const stroke = node.stroke && node.strokeWidth > 0 ? escapeAttr(node.stroke) : 'none';
     const sw = node.stroke && node.strokeWidth > 0 ? node.strokeWidth : 0;
-    return `<rect x="0" y="0" width="${w}" height="${h}" rx="${rx}" ry="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${rotationAttr} />`;
+    return `<rect x="0" y="0" width="${w}" height="${h}" rx="${rx}" ry="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${filterAttr}${rotationAttr} />`;
   }
 
   if (node.type === 'frame') {
     const w = Math.max(1, node.width);
     const h = Math.max(1, node.height);
     const rx = node.cornerRadius ?? 2;
-    const fill = node.fill !== null ? escapeAttr(node.fill) : '#FFFFFF';
+    const fill = effectIds?.gradientId
+      ? `url(#${effectIds.gradientId})`
+      : node.fill !== null
+        ? escapeAttr(node.fill)
+        : '#FFFFFF';
     const stroke = escapeAttr(node.stroke ?? '#373D4A');
     const sw = node.strokeWidth > 0 ? node.strokeWidth : 1;
-    return `<rect x="0" y="0" width="${w}" height="${h}" rx="${rx}" ry="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${rotationAttr} />`;
+    return `<rect x="0" y="0" width="${w}" height="${h}" rx="${rx}" ry="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${filterAttr}${rotationAttr} />`;
   }
 
   if (node.type === 'ellipse') {
@@ -219,10 +231,10 @@ function renderNodeSvg(
     const h = Math.max(1, node.height);
     const cx = w / 2;
     const cy = h / 2;
-    const fill = node.fill ? escapeAttr(node.fill) : 'none';
+    const fill = resolveFill('none');
     const stroke = node.stroke && node.strokeWidth > 0 ? escapeAttr(node.stroke) : 'none';
     const sw = node.stroke && node.strokeWidth > 0 ? node.strokeWidth : 0;
-    return `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${rotationAttr} />`;
+    return `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${filterAttr}${rotationAttr} />`;
   }
 
   if (node.type === 'line') {
@@ -233,7 +245,7 @@ function renderNodeSvg(
     const y2 = pts[3] ?? node.height;
     const stroke = escapeAttr(node.stroke ?? node.fill ?? '#E8EAF0');
     const sw = Math.max(2, node.strokeWidth || 2);
-    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${opacityAttr}${rotationAttr} />`;
+    return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${stroke}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${opacityAttr}${filterAttr}${rotationAttr} />`;
   }
 
   if (node.type === 'text') {
@@ -252,7 +264,7 @@ function renderNodeSvg(
     const fontFamily = escapeAttr(
       rawFamily.includes(',') ? rawFamily : `${rawFamily}, sans-serif`,
     );
-    const fill = escapeAttr(node.fill ?? '#E8EAF0');
+    const fill = resolveFill('#E8EAF0');
     const align = node.align ?? 'left';
     const anchor = align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start';
     const textX =
@@ -265,7 +277,7 @@ function renderNodeSvg(
           `<tspan x="${textX}" y="${fontSize * 0.85 + i * lineAdvance}">${escapeXml(line)}</tspan>`,
       )
       .join('');
-    return `<text font-family="${fontFamily}" font-size="${fontSize}" font-weight="${escapeAttr(fontWeight)}" font-style="${fontStyle}" text-anchor="${anchor}" fill="${fill}"${opacityAttr}${rotationAttr}>${tspans}</text>`;
+    return `<text font-family="${fontFamily}" font-size="${fontSize}" font-weight="${escapeAttr(fontWeight)}" font-style="${fontStyle}" text-anchor="${anchor}" fill="${fill}"${opacityAttr}${filterAttr}${rotationAttr}>${tspans}</text>`;
   }
 
   if (node.type === 'image') {
@@ -274,12 +286,12 @@ function renderNodeSvg(
     const dataUri = node.assetId ? embeddedImages?.get(node.assetId) : undefined;
     if (dataUri) {
       const safeUri = escapeAttr(dataUri);
-      return `<image x="0" y="0" width="${w}" height="${h}" href="${safeUri}" preserveAspectRatio="none"${opacityAttr}${rotationAttr} />`;
+      return `<image x="0" y="0" width="${w}" height="${h}" href="${safeUri}" preserveAspectRatio="none"${opacityAttr}${filterAttr}${rotationAttr} />`;
     }
     const fill = escapeAttr(node.fill ?? '#262A33');
     const stroke = escapeAttr(node.stroke ?? '#373D4A');
     const sw = Math.max(1, node.strokeWidth);
-    return `<rect x="0" y="0" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${rotationAttr} />`;
+    return `<rect x="0" y="0" width="${w}" height="${h}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${opacityAttr}${filterAttr}${rotationAttr} />`;
   }
 
   return '';
@@ -306,16 +318,113 @@ export function renderCanvasNodesToSvg(
   const width = Math.max(1, Math.round(worldWidth * scale));
   const height = Math.max(1, Math.round(worldHeight * scale));
 
+  const byId = new Map(allNodes.map((n) => [n.id, n]));
+  const defsEntries: string[] = [];
+  const clipIdByFrame = new Map<string, string>();
+  const gradientIdByNode = new Map<string, string>();
+  const filterIdByNode = new Map<string, string>();
+
+  for (const node of selection.nodes) {
+    const cleanId = node.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+    if (node.type === 'frame' && node.clipContent === true) {
+      const safeId = `clip-${cleanId}`;
+      clipIdByFrame.set(node.id, safeId);
+      const w = Math.max(1, node.width);
+      const h = Math.max(1, node.height);
+      const rx = node.cornerRadius ?? 0;
+      const transform =
+        node.rotation !== 0
+          ? ` transform="translate(${node.x} ${node.y}) rotate(${node.rotation})"`
+          : ` transform="translate(${node.x} ${node.y})"`;
+      defsEntries.push(
+        `    <clipPath id="${safeId}"><rect x="0" y="0" width="${w}" height="${h}" rx="${rx}" ry="${rx}"${transform} /></clipPath>`,
+      );
+    }
+
+    if (node.fillGradient && node.fillGradient.stops.length >= 2) {
+      const gradId = `grad-${cleanId}`;
+      gradientIdByNode.set(node.id, gradId);
+      const stopsXml = node.fillGradient.stops
+        .map(
+          (stop) =>
+            `<stop offset="${Math.round(stop.offset * 1000) / 10}%" stop-color="${escapeAttr(stop.color)}" />`,
+        )
+        .join('');
+      if (node.fillGradient.type === 'radial') {
+        defsEntries.push(
+          `    <radialGradient id="${gradId}" cx="50%" cy="50%" r="50%">${stopsXml}</radialGradient>`,
+        );
+      } else {
+        const rad = ((node.fillGradient.angle ?? 90) * Math.PI) / 180;
+        const x1 = Math.round((50 - Math.cos(rad) * 50) * 100) / 100;
+        const y1 = Math.round((50 - Math.sin(rad) * 50) * 100) / 100;
+        const x2 = Math.round((50 + Math.cos(rad) * 50) * 100) / 100;
+        const y2 = Math.round((50 + Math.sin(rad) * 50) * 100) / 100;
+        defsEntries.push(
+          `    <linearGradient id="${gradId}" x1="${x1}%" y1="${y1}%" x2="${x2}%" y2="${y2}%">${stopsXml}</linearGradient>`,
+        );
+      }
+    }
+
+    const hasShadow = Boolean(node.shadow);
+    const hasBlur = typeof node.blurRadius === 'number' && node.blurRadius > 0;
+    if (hasShadow || hasBlur) {
+      const filterId = `fx-${cleanId}`;
+      filterIdByNode.set(node.id, filterId);
+      const primitives: string[] = [];
+      if (hasBlur) {
+        primitives.push(`<feGaussianBlur stdDeviation="${Math.round((node.blurRadius! / 2) * 100) / 100}" />`);
+      }
+      if (node.shadow) {
+        primitives.push(
+          `<feDropShadow dx="${node.shadow.offsetX}" dy="${node.shadow.offsetY}" stdDeviation="${Math.round((node.shadow.blur / 2) * 100) / 100}" flood-color="${escapeAttr(node.shadow.color)}" />`,
+        );
+      }
+      defsEntries.push(
+        `    <filter id="${filterId}" x="-50%" y="-50%" width="200%" height="200%">${primitives.join('')}</filter>`,
+      );
+    }
+  }
+
+  const getClippingAncestors = (node: CanvasNode): string[] => {
+    const clipIds: string[] = [];
+    const seen = new Set<string>();
+    let parentId = node.parentId;
+    while (parentId && !seen.has(parentId)) {
+      seen.add(parentId);
+      const clipId = clipIdByFrame.get(parentId);
+      if (clipId) {
+        clipIds.push(clipId);
+      }
+      parentId = byId.get(parentId)?.parentId ?? null;
+    }
+    return clipIds;
+  };
+
+  const defsBlock = defsEntries.length > 0 ? `<defs>\n${defsEntries.join('\n')}\n  </defs>` : '';
   const bgLayer = opts.background
     ? `<rect x="${worldX}" y="${worldY}" width="${worldWidth}" height="${worldHeight}" fill="${escapeAttr(opts.background)}" />`
     : '';
   const body = selection.nodes
-    .map((node) => renderNodeSvg(node, opts.embeddedImages))
+    .map((node) => {
+      const raw = renderNodeSvg(node, opts.embeddedImages, {
+        gradientId: gradientIdByNode.get(node.id),
+        filterId: filterIdByNode.get(node.id),
+      });
+      if (!raw) return '';
+      const clipAncestors = getClippingAncestors(node);
+      if (clipAncestors.length === 0) return raw;
+      return clipAncestors.reduce(
+        (acc, clipId) => `<g clip-path="url(#${clipId})">${acc}</g>`,
+        raw,
+      );
+    })
     .filter(Boolean)
     .join('\n  ');
 
   const svg = [
     `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="${worldX} ${worldY} ${worldWidth} ${worldHeight}">`,
+    defsBlock ? `  ${defsBlock}` : '',
     bgLayer ? `  ${bgLayer}` : '',
     body ? `  ${body}` : '',
     '</svg>',

@@ -1,5 +1,6 @@
 import type { INestApplication } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import express from 'express';
 import helmet from 'helmet';
 import { getApiEnv } from './common/env';
 import { NovaExceptionFilter } from './common/nova-exception.filter';
@@ -7,6 +8,8 @@ import { NovaExceptionFilter } from './common/nova-exception.filter';
 export function configureApp(app: INestApplication): void {
   const env = getApiEnv();
   app.setGlobalPrefix('api/v1');
+  app.use(express.json({ limit: '80mb' }));
+  app.use(express.urlencoded({ extended: true, limit: '80mb' }));
   app.use(
     helmet({
       contentSecurityPolicy: {

@@ -11,6 +11,7 @@ import {
   DEFAULT_MAX_AUTO_VERSIONS,
   processAssetImage,
   projectThumbnailKey,
+  renderSceneExportBuffer,
   renderScenePngBuffer,
   renderSceneThumbnailWebp,
   runAutoVersionSweep,
@@ -308,6 +309,48 @@ describe('worker scene export and project thumbnails', () => {
     expect(thumbMeta.format).toBe('webp');
     expect(thumbMeta.width).toBe(400);
     expect(thumbMeta.height).toBe(225);
+
+    const svgExport = await renderSceneExportBuffer({
+      nodes,
+      format: 'svg',
+      scale: 1,
+      nodeIds: ['frame-1'],
+      embeddedImages,
+    });
+    expect(svgExport.contentType).toBe('image/svg+xml');
+    expect(svgExport.buffer.toString('utf8')).toContain('<svg ');
+
+    const jpgExport = await renderSceneExportBuffer({
+      nodes,
+      format: 'jpg',
+      scale: 1,
+      quality: 85,
+      nodeIds: ['frame-1'],
+      embeddedImages,
+    });
+    expect(jpgExport.contentType).toBe('image/jpeg');
+    expect((await sharp(jpgExport.buffer).metadata()).format).toBe('jpeg');
+
+    const webpExport = await renderSceneExportBuffer({
+      nodes,
+      format: 'webp',
+      scale: 1,
+      nodeIds: ['frame-1'],
+      embeddedImages,
+    });
+    expect(webpExport.contentType).toBe('image/webp');
+    expect((await sharp(webpExport.buffer).metadata()).format).toBe('webp');
+
+    const pdfExport = await renderSceneExportBuffer({
+      nodes,
+      format: 'pdf',
+      scale: 2,
+      nodeIds: ['frame-1'],
+      embeddedImages,
+    });
+    expect(pdfExport.contentType).toBe('application/pdf');
+    expect(pdfExport.buffer.subarray(0, 8).toString('ascii')).toBe('%PDF-1.4');
+    expect(pdfExport.buffer.toString('latin1').trim().endsWith('%%EOF')).toBe(true);
   });
 
   it('parses worker runtime config with defaults and explicit overrides', async () => {
@@ -325,5 +368,134 @@ describe('worker scene export and project thumbnails', () => {
     expect(cfg.s3ForcePathStyle).toBe(false);
     expect(cfg.autoVersionIntervalMs).toBe(60_000);
     expect(cfg.maxAutoVersions).toBe(50);
+  });
+
+  it('builds valid procedural GLB, encodes MP4 via ffmpeg, and handles missing Blender gracefully', async () => {
+    const { generateModelGlbBuffer } = await import('./gen3d-worker.js');
+    const {
+      buildProceduralImpactWavBuffer,
+      encodeFramesAndAudioToMp4WithFfmpeg,
+      encodeFramesToMp4WithFfmpeg,
+      findFfmpegBinary,
+      runHeadlessBlenderRender,
+    } = await import('./render3d-worker.js');
+
+    const glb = await generateModelGlbBuffer({
+      prompt: 'Tượng Hưng Đạo Vương Trần Quốc Tuấn',
+      provider: 'procedural',
+    });
+    expect(glb.source).toBe('procedural');
+    expect(glb.glbBuffer.subarray(0, 4).toString('ascii')).toBe('glTF');
+    expect(glb.glbBuffer.readUInt32LE(4)).toBe(2);
+    expect(glb.glbBuffer.byteLength).toBeGreaterThan(10_000);
+    const jsonLen = glb.glbBuffer.readUInt32LE(12);
+    const glbJson = JSON.parse(glb.glbBuffer.subarray(20, 20 + jsonLen).toString('utf8')) as {
+      nodes: Array<{ name: string }>;
+      meshes: Array<{ primitives: Array<{ attributes: Record<string, number> }> }>;
+    };
+    expect(glbJson.nodes.some((n) => n.name === 'RoyalArmorTorso')).toBe(true);
+    expect(glbJson.meshes[0]?.primitives[0]?.attributes.NORMAL).toBeTypeOf('number');
+
+    // Verify Tripo3D OpenAPI v2 async upload + task creation + poll + PBR GLB download
+    const fakeGlb = glb.glbBuffer;
+    const tripoFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/upload')) {
+        return new Response(JSON.stringify({ data: { image_token: 'tok-img-1' } }), { status: 200 });
+      }
+      if (url.endsWith('/task') && init?.method === 'POST') {
+        return new Response(JSON.stringify({ data: { task_id: 'tripo-task-42' } }), { status: 200 });
+      }
+      if (url.includes('/task/tripo-task-42')) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              status: 'success',
+              progress: 100,
+              output: { pbr_model: 'https://cdn.example.com/model.glb' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url === 'https://cdn.example.com/model.glb') {
+        return new Response(new Uint8Array(fakeGlb), { status: 200 });
+      }
+      return new Response('not found', { status: 404 });
+    };
+    const tripoEvents: string[] = [];
+    const tripoRes = await generateModelGlbBuffer({
+      prompt: 'Vietnam general bronze statue',
+      provider: 'tripo3d',
+      mode: 'image-to-3d',
+      imageBase64: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      apiKey: 'tsk_test_123',
+      fetchFn: tripoFetch,
+      pollIntervalMs: 1,
+      onProgress: (_pct, stage) => {
+        tripoEvents.push(stage);
+      },
+    });
+    expect(tripoRes.source).toBe('tripo3d');
+    expect(tripoRes.glbBuffer.subarray(0, 4).toString('ascii')).toBe('glTF');
+    expect(tripoEvents).toContain('uploading_reference_image');
+    expect(tripoEvents).toContain('downloading_glb');
+
+    // Verify local-http GPU sidecar adapter
+    const localRes = await generateModelGlbBuffer({
+      prompt: 'Armor helmet',
+      provider: 'local-http',
+      baseUrl: 'http://127.0.0.1:8090',
+      fetchFn: async () =>
+        new Response(new Uint8Array(fakeGlb), {
+          status: 200,
+          headers: { 'content-type': 'model/gltf-binary' },
+        }),
+    });
+    expect(localRes.source).toBe('local-http');
+    expect(localRes.glbBuffer.byteLength).toBe(fakeGlb.byteLength);
+
+    const blenderRes = await runHeadlessBlenderRender({
+      script: 'import bpy\nprint("hello")',
+      blenderBin: null,
+    });
+    expect(blenderRes.available).toBe(false);
+
+    const ffmpegBin = await findFfmpegBinary();
+    if (ffmpegBin) {
+      const frame1 = await sharp({
+        create: { width: 64, height: 64, channels: 4, background: { r: 124, g: 92, b: 255, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+      const frame2 = await sharp({
+        create: { width: 64, height: 64, channels: 4, background: { r: 34, g: 211, b: 238, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+      const mp4 = await encodeFramesToMp4WithFfmpeg({
+        frames: [frame1, frame2],
+        fps: 24,
+        ffmpegBin,
+      });
+      expect(mp4.byteLength).toBeGreaterThan(200);
+      expect(mp4.subarray(4, 8).toString('ascii')).toBe('ftyp');
+
+      const impactWav = buildProceduralImpactWavBuffer({
+        durationSec: 1.0,
+        impactTimesSec: [0.1, 0.5],
+      });
+      expect(impactWav.subarray(0, 4).toString('ascii')).toBe('RIFF');
+      expect(impactWav.subarray(8, 12).toString('ascii')).toBe('WAVE');
+
+      const muxedMp4 = await encodeFramesAndAudioToMp4WithFfmpeg({
+        frames: [frame1, frame2],
+        fps: 2,
+        audioInputs: [{ buffer: impactWav, startTimeSec: 0, volume: 0.9 }],
+        ffmpegBin,
+      });
+      expect(muxedMp4.subarray(4, 8).toString('ascii')).toBe('ftyp');
+      expect(muxedMp4.byteLength).toBeGreaterThan(500);
+    }
   });
 });

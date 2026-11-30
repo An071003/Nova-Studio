@@ -111,3 +111,27 @@ Lesson `confidence: high` được dùng ≥ 3 lần → skill `nova-harness-evo
 - **Fix / Pattern**: `COPY tsconfig.base.json ./` (and `apps/api/prisma` for `@prisma/client`) into monorepo Dockerfile builder stages; supply SigV4 credentials to `curl` via `printf 'user = "%s:%s"\n' ... | curl -K -` stdin config in compose (`pgsty/silo:latest`) and runbooks.
 - **Evidence**: `probe -Scope deploy` PASS (8/8 prod Compose services healthy via Caddy `:80`) + `probe -Scope security` PASS (`pnpm audit` 0 high/crit, `gitleaks` 0 leaks).
 - **Confidence**: high · Uses: 1
+
+### L-016: [editor-three] Never append cache-busting query params to S3 presigned URLs, and allow `blob:` in `connect-src` CSP for embedded GLB textures `#3d #security #web`
+- **Date / Task**: 2026-11-29 / P5-GATE
+- **Symptom**: (1) Reloading a `.glb` asset by appending `&v=N` triggered HTTP `403 SignatureDoesNotMatch` from MinIO/S3; (2) `THREE.GLTFLoader` parsed embedded binary PNG textures into `blob:` URLs which failed with CSP `"connect-src 'self' http: https: ws: wss:"` refusal, turning textured meshes white.
+- **Root cause**: AWS SigV4 presigned URLs sign exact query string keys (`X-Amz-Signature`); any extra query param invalidates the signature, whereas re-calling `/assets/:id/url` already mints a unique fresh URL. Meanwhile `GLTFLoader` loads embedded `bufferView` images via `fetch(blob:...)`, governed by `connect-src` rather than `img-src`.
+- **Fix / Pattern**: In `packages/editor-three/src/three-renderer.ts`, skip appending `?v=...` whenever `/[?&]X-Amz-Signature=/i.test(url)` matches; in `apps/web/next.config.ts`, include `blob: data:` inside `connect-src`.
+- **Evidence**: Live browser E2E (`http://localhost:3000/project/cmx1a9euc0007vi38hkg7g1ez`): `.glb` fetch HTTP `200 OK`, `33,372 tris`, and embedded bronze/gold/crimson textures loaded cleanly.
+- **Confidence**: high · Uses: 1
+
+### L-017: [realtime] `reconcileDocToSnapshot` must include `scene3dNodes` & `scene3dEnv` so active 3D sessions sync AI/API edits instead of overwriting them `#realtime #3d #yjs`
+- **Date / Task**: 2026-11-29 / P5-PATCH
+- **Symptom**: API/Worker updates (`generate3DModel`, `executeTool`) saved new `scene3dNodes` to Postgres and published `nova:restore:<projectId>`, yet an already-open 3D browser tab kept old `scene3dNodes` and wrote them back over Postgres on reconnect/debounce.
+- **Root cause**: `apps/realtime/src/restore.ts` (`reconcileDocToSnapshot`) only reconciled 2D Canvas roots (`meta`, `pages`, `nodes`, `assets`) and ignored `scene3dNodes` and `scene3dEnv`.
+- **Fix / Pattern**: Reconcile `scene3dNodes` (`Y.Map<Y.Map<unknown>>`) and `scene3dEnv` inside `reconcileDocToSnapshot` under `RESTORE_ORIGIN` and add a unit test in `apps/realtime/src/index.test.ts`.
+- **Evidence**: `apps/realtime` `6/6` PASS; live browser verification showed `61,370 tris` `TripoSRMesh3D` synced immediately across Postgres + Hocuspocus (`0` console/HTTP errors).
+- **Confidence**: high · Uses: 1
+
+### L-018: [web] Next.js 15 `/api/v1/:path*` rewrite proxy truncates POST bodies at `10 MB` unless `experimental.middlewareClientMaxBodySize` is raised `#web #api #3d`
+- **Date / Task**: 2026-11-29 / P6-GATE
+- **Symptom**: Uploading 181 captured `1280×720` JPEG frames (`~26.4 MB` JSON payload) to `POST /api/v1/projects/:id/3d/render` via `http://localhost:3000/api/v1/...` returned HTTP `500` while Express (`app.setup.ts` set to `80mb`) logged `BadRequestError: request aborted ... expected: 26407734, received: 10485760`.
+- **Root cause**: Next.js 15 (`next-server.js` `getCloneableBody`) caps buffered/proxied request bodies via `experimental.middlewareClientMaxBodySize`, which defaults to `10485760` bytes (`10 MB`), aborting the stream mid-upload even when upstream Express allows `80mb`.
+- **Fix / Pattern**: Keep `apps/web/next.config.ts` `experimental.middlewareClientMaxBodySize` (`'80mb'`) aligned with `apps/api/src/app.setup.ts` `express.json({ limit: '80mb' })` whenever increasing large API payload limits.
+- **Evidence**: Rebuilt `apps/web`, re-ran browser `Render MP4` (`181` frames `1280×720`), verified HTTP `200`, `ffprobe` (`h264 1280x720 30/1`, `aac 44100Hz`, `6.000000s`), `pnpm build` 13/13 PASS, `pnpm test` 95/95 PASS, `probe -Scope security` 6/6 PASS.
+- **Confidence**: high · Uses: 1

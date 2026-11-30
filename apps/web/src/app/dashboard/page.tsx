@@ -5,8 +5,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Box,
   Copy,
   FolderKanban,
+  LayoutTemplate,
   LogOut,
   Pencil,
   Plus,
@@ -18,9 +20,11 @@ import {
 import {
   CreateProjectSchema,
   CreateWorkspaceSchema,
+  STARTER_TEMPLATE_SUMMARIES,
   UpdateProjectSchema,
   UpdateWorkspaceSchema,
   can,
+  type ProjectKind,
   type ProjectSummary,
 } from '@nova/shared';
 import { Badge, Button, Card, Dialog, Input, Select, useToast } from '@nova/ui';
@@ -120,6 +124,7 @@ export default function DashboardPage() {
   const [newDesignOpen, setNewDesignOpen] = useState(false);
   const [newDesignName, setNewDesignName] = useState('');
   const [newDesignPreset, setNewDesignPreset] = useState<DesignPreset>('1920x1080');
+  const [newDesignKind, setNewDesignKind] = useState<ProjectKind>('CANVAS_2D');
   const [newDesignError, setNewDesignError] = useState<string | undefined>(undefined);
 
   const [renameTarget, setRenameTarget] = useState<ProjectSummary | null>(null);
@@ -199,19 +204,46 @@ export default function DashboardPage() {
   });
 
   const createProjectMutation = useMutation({
-    mutationFn: ({ workspaceId, name }: { workspaceId: string; name: string }) =>
-      apiClient.createProject(workspaceId, { name }),
+    mutationFn: ({
+      workspaceId,
+      name,
+      kind,
+    }: {
+      workspaceId: string;
+      name: string;
+      kind: ProjectKind;
+    }) => apiClient.createProject(workspaceId, { name, kind }),
     onSuccess: async ({ project }) => {
       setNewDesignOpen(false);
       setNewDesignName('');
       setNewDesignError(undefined);
       await queryClient.invalidateQueries({ queryKey: ['projects', project.workspaceId] });
-      pushToast({ title: 'Design created', description: project.name, tone: 'success' });
+      pushToast({ title: 'Project created', description: project.name, tone: 'success' });
+      if (project.kind === 'STUDIO_3D') {
+        router.push(`/project/${project.id}`);
+      }
     },
     onError: (err) => {
       setNewDesignError(
         err instanceof NovaApiError ? err.message : 'Failed to create design.',
       );
+    },
+  });
+
+  const createFromTemplateMutation = useMutation({
+    mutationFn: ({ workspaceId, templateId }: { workspaceId: string; templateId: string }) =>
+      apiClient.createProjectFromTemplate(workspaceId, { templateId }),
+    onSuccess: async ({ project }) => {
+      await queryClient.invalidateQueries({ queryKey: ['projects', project.workspaceId] });
+      pushToast({ title: 'Created from template', description: project.name, tone: 'success' });
+      router.push(`/project/${project.id}`);
+    },
+    onError: (err) => {
+      pushToast({
+        title: 'Template creation failed',
+        description: err instanceof NovaApiError ? err.message : 'Unable to create from template.',
+        tone: 'danger',
+      });
     },
   });
 
@@ -295,13 +327,17 @@ export default function DashboardPage() {
   function handleCreateDesign(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!activeWorkspace) return;
-    const parsed = CreateProjectSchema.safeParse({ name: newDesignName });
+    const parsed = CreateProjectSchema.safeParse({ name: newDesignName, kind: newDesignKind });
     if (!parsed.success) {
       setNewDesignError('Design name is required (1–120 characters).');
       return;
     }
     setNewDesignError(undefined);
-    createProjectMutation.mutate({ workspaceId: activeWorkspace.id, name: parsed.data.name });
+    createProjectMutation.mutate({
+      workspaceId: activeWorkspace.id,
+      name: parsed.data.name,
+      kind: parsed.data.kind,
+    });
   }
 
   function handleRenameProject(e: FormEvent<HTMLFormElement>) {
@@ -482,7 +518,7 @@ export default function DashboardPage() {
                       spellCheck={false}
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="h-9 pl-9 pr-8 w-56 rounded-[var(--radius-control)] bg-[var(--bg-panel)] border border-[var(--border)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 hover:border-[var(--border-strong)] focus:border-[var(--accent-2)]"
+                      className="h-9 pl-9 pr-8 w-56 rounded-[var(--radius-control)] bg-[var(--bg-panel)] border border-[var(--border)] text-[13px] text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]/70 hover:border-[var(--border-strong)] outline-none focus-visible:outline-none focus:border-[var(--accent)] focus:ring-2 focus:ring-[var(--accent)]/40"
                     />
                     {searchQuery.length > 0 ? (
                       <button
@@ -497,17 +533,32 @@ export default function DashboardPage() {
                   </search>
 
                   {canCreateProject ? (
-                    <Button
-                      onClick={() => {
-                        setNewDesignName('');
-                        setNewDesignPreset('1920x1080');
-                        setNewDesignError(undefined);
-                        setNewDesignOpen(true);
-                      }}
-                    >
-                      <Plus className="w-4 h-4" aria-hidden="true" />
-                      <span>New design</span>
-                    </Button>
+                    <>
+                      <Button
+                        variant="secondary"
+                        onClick={() => {
+                          setNewDesignName('');
+                          setNewDesignKind('STUDIO_3D');
+                          setNewDesignError(undefined);
+                          setNewDesignOpen(true);
+                        }}
+                      >
+                        <Box className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                        <span>New 3D Studio</span>
+                      </Button>
+                      <Button
+                        onClick={() => {
+                          setNewDesignName('');
+                          setNewDesignKind('CANVAS_2D');
+                          setNewDesignPreset('1920x1080');
+                          setNewDesignError(undefined);
+                          setNewDesignOpen(true);
+                        }}
+                      >
+                        <Plus className="w-4 h-4" aria-hidden="true" />
+                        <span>New design</span>
+                      </Button>
+                    </>
                   ) : null}
 
                   <Button
@@ -520,6 +571,56 @@ export default function DashboardPage() {
                   </Button>
                 </div>
               </div>
+
+              {canCreateProject ? (
+                <section aria-label="Starter templates" className="flex flex-col gap-2.5">
+                  <div className="flex items-center gap-2">
+                    <LayoutTemplate className="w-4 h-4 text-[var(--accent)]" aria-hidden="true" />
+                    <h2 className="text-[12px] font-semibold uppercase tracking-wider text-[var(--text-secondary)] m-0">
+                      Start from a template
+                    </h2>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    {STARTER_TEMPLATE_SUMMARIES.map((tpl) => (
+                      <button
+                        key={tpl.id}
+                        type="button"
+                        data-testid={`starter-template-${tpl.id}`}
+                        disabled={createFromTemplateMutation.isPending}
+                        onClick={() =>
+                          createFromTemplateMutation.mutate({
+                            workspaceId: activeWorkspace.id,
+                            templateId: tpl.id,
+                          })
+                        }
+                        className="text-left rounded-[var(--radius-panel)] border border-[var(--border)] bg-[var(--bg-panel)] hover:border-[var(--accent)] p-3 flex flex-col gap-1.5 cursor-pointer transition-colors disabled:opacity-50"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="inline-block w-2.5 h-2.5 rounded-full shrink-0"
+                              style={{ backgroundColor: tpl.accentColor }}
+                              aria-hidden="true"
+                            />
+                            {tpl.kind === 'STUDIO_3D' ? (
+                              <Badge variant="accent">3D</Badge>
+                            ) : null}
+                          </div>
+                          <span className="text-[10px] font-mono text-[var(--text-secondary)]">
+                            {tpl.width}×{tpl.height}
+                          </span>
+                        </div>
+                        <p className="text-[13px] font-semibold text-[var(--text-primary)] m-0 truncate">
+                          {tpl.name}
+                        </p>
+                        <p className="text-[11px] text-[var(--text-secondary)] m-0 line-clamp-2">
+                          {tpl.description}
+                        </p>
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              ) : null}
 
               {projectsQuery.isLoading ? (
                 <p className="text-[14px] text-[var(--text-secondary)]">Loading designs…</p>
@@ -584,12 +685,17 @@ export default function DashboardPage() {
                       </Link>
                       <div className="p-4 flex items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <Link
-                            href={`/project/${project.id}`}
-                            className="block text-[14px] font-medium text-[var(--text-primary)] hover:text-[var(--accent-2)] truncate no-underline"
-                          >
-                            {project.name}
-                          </Link>
+                          <div className="flex items-center gap-1.5">
+                            <Link
+                              href={`/project/${project.id}`}
+                              className="block text-[14px] font-medium text-[var(--text-primary)] hover:text-[var(--accent-2)] truncate no-underline"
+                            >
+                              {project.name}
+                            </Link>
+                            {project.kind === 'STUDIO_3D' ? (
+                              <Badge variant="accent">3D</Badge>
+                            ) : null}
+                          </div>
                           <p className="text-[12px] text-[var(--text-secondary)] m-0 mt-0.5 font-[family-name:var(--font-mono)]">
                             {formatRelativeDate(project.updatedAt)}
                           </p>
@@ -740,16 +846,27 @@ export default function DashboardPage() {
             required
           />
           <Select
-            id="new-design-preset"
-            label="Canvas preset"
-            value={newDesignPreset}
-            onChange={(e) => setNewDesignPreset(e.target.value as DesignPreset)}
+            id="new-design-kind"
+            label="Studio Mode"
+            value={newDesignKind}
+            onChange={(e) => setNewDesignKind(e.target.value as ProjectKind)}
           >
-            <option value="1920x1080">Desktop 1920 × 1080</option>
-            <option value="1080x1080">Square 1080 × 1080</option>
-            <option value="1080x1920">Story 1080 × 1920</option>
-            <option value="custom">Infinite Canvas</option>
+            <option value="CANVAS_2D">2D Collaborative Canvas</option>
+            <option value="STUDIO_3D">3D AI &amp; Physics Studio</option>
           </Select>
+          {newDesignKind === 'CANVAS_2D' ? (
+            <Select
+              id="new-design-preset"
+              label="Canvas preset"
+              value={newDesignPreset}
+              onChange={(e) => setNewDesignPreset(e.target.value as DesignPreset)}
+            >
+              <option value="1920x1080">Desktop 1920 × 1080</option>
+              <option value="1080x1080">Square 1080 × 1080</option>
+              <option value="1080x1920">Story 1080 × 1920</option>
+              <option value="custom">Infinite Canvas</option>
+            </Select>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={() => setNewDesignOpen(false)}>
               Cancel

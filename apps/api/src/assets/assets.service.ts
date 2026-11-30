@@ -8,13 +8,19 @@ import {
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { Inject, Injectable, type OnModuleDestroy } from '@nestjs/common';
 import {
-  ALLOWED_ASSET_MIME_TYPES,
+  ALL_UPLOAD_MIME_TYPES,
+  ALLOWED_3D_MIME_TYPES,
+  ALLOWED_AUDIO_MIME_TYPES,
   ASSET_PROCESS_QUEUE,
   ERROR_CODES,
+  MAX_3D_ASSET_SIZE_BYTES,
   MAX_ASSET_SIZE_BYTES,
   NovaError,
   sanitizeSvgMarkup,
+  type Allowed3DAssetMimeType,
   type AllowedAssetMimeType,
+  type AllowedAudioMimeType,
+  type AllUploadMimeType,
   type AssetDto,
   type AssetProcessJob,
   type AssetUrlResponse,
@@ -144,17 +150,19 @@ export class AssetsService implements OnModuleDestroy {
   ): Promise<UploadUrlResponse> {
     await this.permissions.assertProject(userId, projectId, 'asset.upload');
 
-    if (!ALLOWED_ASSET_MIME_TYPES.includes(dto.mimeType as AllowedAssetMimeType)) {
+    if (!ALL_UPLOAD_MIME_TYPES.includes(dto.mimeType as AllUploadMimeType)) {
       throw new NovaError(
         ERROR_CODES.ASSET_TYPE_NOT_ALLOWED,
         `Asset MIME type ${dto.mimeType} is not allowed`,
       );
     }
 
-    if (dto.sizeBytes > MAX_ASSET_SIZE_BYTES) {
+    const is3DModel = ALLOWED_3D_MIME_TYPES.includes(dto.mimeType as Allowed3DAssetMimeType);
+    const maxBytes = is3DModel ? MAX_3D_ASSET_SIZE_BYTES : MAX_ASSET_SIZE_BYTES;
+    if (dto.sizeBytes > maxBytes) {
       throw new NovaError(
         ERROR_CODES.ASSET_TOO_LARGE,
-        'Asset exceeds the maximum upload size of 25 MB',
+        `Asset exceeds the maximum upload size of ${is3DModel ? '50 MB' : '25 MB'}`,
       );
     }
 
@@ -199,6 +207,9 @@ export class AssetsService implements OnModuleDestroy {
 
     await this.permissions.assertProject(userId, existing.projectId, 'asset.upload');
 
+    const is3DAsset = ALLOWED_3D_MIME_TYPES.includes(existing.mimeType as Allowed3DAssetMimeType);
+    const maxBytes = is3DAsset ? MAX_3D_ASSET_SIZE_BYTES : MAX_ASSET_SIZE_BYTES;
+
     let rawBuffer: Buffer;
     try {
       const fetched = await this.s3Internal.send(
@@ -207,14 +218,14 @@ export class AssetsService implements OnModuleDestroy {
           Key: existing.key,
         }),
       );
-      if (fetched.ContentLength !== undefined && fetched.ContentLength > MAX_ASSET_SIZE_BYTES) {
+      if (fetched.ContentLength !== undefined && fetched.ContentLength > maxBytes) {
         await this.markFailedAndDeleteObject(existing.id, existing.key);
         throw new NovaError(
           ERROR_CODES.ASSET_TOO_LARGE,
-          'Uploaded asset exceeds the maximum size of 25 MB',
+          `Uploaded asset exceeds the maximum size of ${is3DAsset ? '50 MB' : '25 MB'}`,
         );
       }
-      rawBuffer = await readBodyWithinLimit(fetched.Body, MAX_ASSET_SIZE_BYTES);
+      rawBuffer = await readBodyWithinLimit(fetched.Body, maxBytes);
     } catch (err) {
       if (err instanceof NovaError) {
         throw err;
@@ -232,6 +243,58 @@ export class AssetsService implements OnModuleDestroy {
     if (rawBuffer.byteLength === 0) {
       await this.markFailedAndDeleteObject(existing.id, existing.key);
       throw new NovaError(ERROR_CODES.VALIDATION_FAILED, 'Uploaded file is empty');
+    }
+
+    if (is3DAsset) {
+      if (existing.mimeType === 'model/gltf-binary') {
+        const isValidGlb =
+          rawBuffer.byteLength >= 12 && rawBuffer.subarray(0, 4).toString('ascii') === 'glTF';
+        if (!isValidGlb) {
+          await this.markFailedAndDeleteObject(existing.id, existing.key);
+          throw new NovaError(
+            ERROR_CODES.ASSET_TYPE_NOT_ALLOWED,
+            'Uploaded .glb file failed glTF binary header check',
+          );
+        }
+      } else {
+        try {
+          const parsedGltf = JSON.parse(rawBuffer.toString('utf8')) as {
+            asset?: { version?: string };
+          };
+          if (!parsedGltf?.asset?.version) {
+            throw new Error('Missing glTF asset.version');
+          }
+        } catch {
+          await this.markFailedAndDeleteObject(existing.id, existing.key);
+          throw new NovaError(
+            ERROR_CODES.ASSET_TYPE_NOT_ALLOWED,
+            'Uploaded .gltf file is not valid glTF JSON',
+          );
+        }
+      }
+
+      const updated3D = await this.prisma.asset.update({
+        where: { id: existing.id },
+        data: {
+          status: 'READY',
+          sizeBytes: rawBuffer.byteLength,
+        },
+      });
+      return { asset: toAssetDto(updated3D) };
+    }
+
+    const isAudioAsset = ALLOWED_AUDIO_MIME_TYPES.includes(
+      existing.mimeType as AllowedAudioMimeType,
+    );
+    if (isAudioAsset) {
+      const updatedAudio = await this.prisma.asset.update({
+        where: { id: existing.id },
+        data: {
+          status: 'READY',
+          sizeBytes: rawBuffer.byteLength,
+        },
+      });
+      return { asset: toAssetDto(updatedAudio) };
     }
 
     const mimeType = existing.mimeType as AllowedAssetMimeType;

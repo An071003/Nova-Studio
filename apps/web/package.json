@@ -17,6 +17,8 @@
     "@hocuspocus/provider": "^4.8.0",
     "@nova/editor-core": "workspace:*",
     "@nova/editor-konva": "workspace:*",
+    "@nova/editor-three": "workspace:*",
+    "@nova/scene3d-core": "workspace:*",
     "@nova/shared": "workspace:*",
     "@nova/ui": "workspace:*",
     "@tanstack/react-query": "^5.107.1",

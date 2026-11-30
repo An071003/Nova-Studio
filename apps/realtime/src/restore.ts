@@ -48,9 +48,13 @@ const NODE_MAP_FIELDS = [
   'opacity',
   'visible',
   'locked',
+  'clipContent',
   'fill',
+  'fillGradient',
   'stroke',
   'strokeWidth',
+  'shadow',
+  'blurRadius',
   'cornerRadius',
   'points',
   'text',
@@ -132,6 +136,28 @@ export function reconcileDocToSnapshot(liveDoc: Y.Doc, snapshotBytes: Uint8Array
         }
         writeNodeToMap(liveNodeMap, parsedNode);
       });
+
+      // Also reconcile Studio 3D Y.Doc roots (`scene3dNodes` and `scene3dEnv`) so live 3D tabs sync AI/API updates
+      const target3DNodes = targetDoc.getMap<Y.Map<unknown>>('scene3dNodes');
+      const live3DNodes = liveDoc.getMap<Y.Map<unknown>>('scene3dNodes');
+      for (const id of Array.from(live3DNodes.keys())) {
+        if (!target3DNodes.has(id)) {
+          live3DNodes.delete(id);
+        }
+      }
+      target3DNodes.forEach((targetNodeMap, id) => {
+        if (!(targetNodeMap instanceof Y.Map)) return;
+        let liveNodeMap = live3DNodes.get(id);
+        if (!(liveNodeMap instanceof Y.Map)) {
+          liveNodeMap = new Y.Map<unknown>();
+          live3DNodes.set(id, liveNodeMap);
+        }
+        syncFlatMap(targetNodeMap, liveNodeMap);
+      });
+
+      const target3DEnv = targetDoc.getMap<unknown>('scene3dEnv');
+      const live3DEnv = liveDoc.getMap<unknown>('scene3dEnv');
+      syncFlatMap(target3DEnv, live3DEnv);
     }, RESTORE_ORIGIN);
   } finally {
     targetDoc.destroy();

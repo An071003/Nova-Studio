@@ -8,7 +8,12 @@ import type { PresenceManager } from '../presence/presence-manager.js';
 import type { SceneGraph } from '../scene/scene-graph.js';
 import type { SpatialIndex } from '../scene/spatial-index.js';
 import type { SelectionStore } from '../selection/selection-store.js';
-import { computeSnap, type SnapGuide } from '../snapping/snapping.js';
+import {
+  computeMeasurements,
+  computeSnap,
+  type MeasurementGuide,
+  type SnapGuide,
+} from '../snapping/snapping.js';
 import type { ViewportStore } from '../viewport/viewport-store.js';
 
 export interface EditorPointerEvent {
@@ -112,6 +117,7 @@ function normalizeRect(a: Point, b: Point, square = false): Rect {
 export class ToolManager {
   private activeTool: ToolId = 'select';
   private toolBeforeSpace: ToolId | null = null;
+  private altPressed = false;
   private interaction: InteractionState = { kind: 'idle' };
   private readonly toolListeners = new Set<(tool: ToolId) => void>();
 
@@ -159,6 +165,45 @@ export class ToolManager {
       dy: this.interaction.dy,
       guides: this.interaction.guides,
     };
+  }
+
+  getMeasurementGuides(): MeasurementGuide[] {
+    if (!this.altPressed || this.interaction.kind !== 'idle') {
+      return [];
+    }
+    const selected = this.getSelectedNodes();
+    if (selected.length === 0) {
+      return [];
+    }
+    const merged = mergeAABBs(selected.map((n) => getNodeAABB(n)));
+    if (!merged) {
+      return [];
+    }
+    const selectedRect: Rect = {
+      x: merged.minX,
+      y: merged.minY,
+      width: merged.maxX - merged.minX,
+      height: merged.maxY - merged.minY,
+    };
+
+    const selectedSet = new Set(selected.map((n) => n.id));
+    const hoveredId = this.ctx.selection.getHoveredId();
+    let targetNode: CanvasNode | undefined;
+    if (hoveredId && !selectedSet.has(hoveredId)) {
+      targetNode = this.ctx.scene.getNode(hoveredId);
+    } else if (selected.length === 1 && selected[0]!.parentId) {
+      targetNode = this.ctx.scene.getNode(selected[0]!.parentId);
+    }
+    if (!targetNode || !targetNode.visible) {
+      return [];
+    }
+    const targetAABB = getNodeAABB(targetNode);
+    return computeMeasurements(selectedRect, {
+      x: targetAABB.minX,
+      y: targetAABB.minY,
+      width: targetAABB.maxX - targetAABB.minX,
+      height: targetAABB.maxY - targetAABB.minY,
+    });
   }
 
   handlePointerDown(e: EditorPointerEvent): void {
@@ -325,7 +370,12 @@ export class ToolManager {
       const hit = this.ctx.spatialIndex.hitTestPoint(worldPt, this.ctx.scene, {
         pageId: this.ctx.pageId,
       });
-      this.ctx.selection.setHovered(hit?.id ?? null);
+      const prevHovered = this.ctx.selection.getHoveredId();
+      const nextHovered = hit?.id ?? null;
+      this.ctx.selection.setHovered(nextHovered);
+      if (this.altPressed && prevHovered !== nextHovered) {
+        this.ctx.onTransientChange?.();
+      }
     }
   }
 
@@ -343,7 +393,7 @@ export class ToolManager {
       this.interaction = { kind: 'idle' };
       this.ctx.presence.setDragging(undefined);
       if (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01) {
-        this.executeDiscrete({ type: 'moveNodes', ids, dx, dy });
+        this.executeDiscrete({ type: 'moveNodes', ids, dx, dy, autoReparent: true });
       }
       this.ctx.onTransientChange?.();
       return;
@@ -384,11 +434,49 @@ export class ToolManager {
           ? Math.hypot(draft.points?.[2] ?? 0, draft.points?.[3] ?? 0) < 4
           : draft.width < 4 && draft.height < 4;
 
+      const draftWidth = isTinyClick
+        ? tool === 'frame'
+          ? 400
+          : tool === 'text'
+            ? 200
+            : 120
+        : Math.max(4, draft.width);
+      const draftHeight = isTinyClick
+        ? tool === 'frame'
+          ? 300
+          : tool === 'text'
+            ? 40
+            : 100
+        : Math.max(4, draft.height);
+
+      let parentFrameId: string | null = null;
+      if (tool !== 'frame') {
+        const cx = draft.x + draftWidth / 2;
+        const cy = draft.y + draftHeight / 2;
+        const pageNodes = this.ctx.scene.getAllNodes(this.ctx.pageId);
+        for (let i = pageNodes.length - 1; i >= 0; i -= 1) {
+          const candidate = pageNodes[i]!;
+          if (
+            candidate.type === 'frame' &&
+            candidate.visible &&
+            !candidate.locked &&
+            cx >= candidate.x &&
+            cx <= candidate.x + candidate.width &&
+            cy >= candidate.y &&
+            cy <= candidate.y + candidate.height
+          ) {
+            parentFrameId = candidate.id;
+            break;
+          }
+        }
+      }
+
       const input =
         tool === 'line'
           ? {
               type: 'line' as const,
               pageId: this.ctx.pageId,
+              parentId: parentFrameId,
               x: draft.x,
               y: draft.y,
               width: isTinyClick ? 120 : draft.width,
@@ -398,22 +486,11 @@ export class ToolManager {
           : {
               type: tool,
               pageId: this.ctx.pageId,
+              parentId: parentFrameId,
               x: draft.x,
               y: draft.y,
-              width: isTinyClick
-                ? tool === 'frame'
-                  ? 400
-                  : tool === 'text'
-                    ? 200
-                    : 120
-                : Math.max(4, draft.width),
-              height: isTinyClick
-                ? tool === 'frame'
-                  ? 300
-                  : tool === 'text'
-                    ? 40
-                    : 100
-                : Math.max(4, draft.height),
+              width: draftWidth,
+              height: draftHeight,
             };
 
       const res = this.executeDiscrete({ type: 'createNode', input });
@@ -430,6 +507,14 @@ export class ToolManager {
   handleKeyDown(e: EditorKeyEvent): KeyActionResult {
     const mod = Boolean(e.metaKey || e.ctrlKey);
     const keyLower = e.key.toLowerCase();
+
+    if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
+      if (!this.altPressed) {
+        this.altPressed = true;
+        this.ctx.onTransientChange?.();
+      }
+      return { handled: false };
+    }
 
     if (e.code === 'Space' || e.key === ' ') {
       if (!this.toolBeforeSpace) {
@@ -599,6 +684,14 @@ export class ToolManager {
   }
 
   handleKeyUp(e: EditorKeyEvent): void {
+    if (e.key === 'Alt' || e.code === 'AltLeft' || e.code === 'AltRight') {
+      if (this.altPressed) {
+        this.altPressed = false;
+        this.ctx.onTransientChange?.();
+      }
+      return;
+    }
+
     if (e.code === 'Space' || e.key === ' ') {
       if (this.toolBeforeSpace) {
         const prev = this.toolBeforeSpace;

@@ -1,9 +1,11 @@
 import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
 import {
+  buildSinglePagePdfFromJpeg,
   EXPORT_PROCESS_QUEUE,
   ExportProcessJobSchema,
   renderCanvasNodesToSvg,
   type CanvasNode,
+  type ExportFormat,
   type ExportProcessJob,
 } from '@nova/shared';
 import { Worker, type Job } from 'bullmq';
@@ -39,10 +41,30 @@ export interface RenderedPngResult {
   height: number;
 }
 
-/** Renders scene nodes deterministically to PNG at the requested scale using Sharp/librsvg. */
-export async function renderScenePngBuffer(
-  input: RenderScenePngInput,
-): Promise<RenderedPngResult> {
+export interface RenderSceneBufferInput extends RenderScenePngInput {
+  format?: ExportFormat;
+  quality?: number;
+}
+
+export interface RenderedExportResult extends RenderedPngResult {
+  contentType: string;
+}
+
+const EXPORT_MIME_BY_FORMAT: Record<ExportFormat, string> = {
+  png: 'image/png',
+  svg: 'image/svg+xml',
+  pdf: 'application/pdf',
+  jpg: 'image/jpeg',
+  webp: 'image/webp',
+};
+
+/** Renders scene nodes deterministically to PNG, SVG, PDF, JPG, or WebP. */
+export async function renderSceneExportBuffer(
+  input: RenderSceneBufferInput,
+): Promise<RenderedExportResult> {
+  const format: ExportFormat = input.format ?? 'png';
+  const quality = input.quality ?? 90;
+  const contentType = EXPORT_MIME_BY_FORMAT[format];
   const rendered = renderCanvasNodesToSvg(input.nodes, {
     scale: input.scale,
     nodeIds: input.nodeIds,
@@ -52,15 +74,55 @@ export async function renderScenePngBuffer(
     embeddedImages: input.embeddedImages,
   });
 
-  const buffer = await sharp(Buffer.from(rendered.svg, 'utf8'))
-    .png({ compressionLevel: 9 })
-    .toBuffer();
+  if (format === 'svg') {
+    return {
+      buffer: Buffer.from(rendered.svg, 'utf8'),
+      width: rendered.width,
+      height: rendered.height,
+      contentType,
+    };
+  }
 
+  const svgBuf = Buffer.from(rendered.svg, 'utf8');
+  if (format === 'png') {
+    const buffer = await sharp(svgBuf).png({ compressionLevel: 9 }).toBuffer();
+    return { buffer, width: rendered.width, height: rendered.height, contentType };
+  }
+  if (format === 'webp') {
+    const buffer = await sharp(svgBuf).webp({ quality }).toBuffer();
+    return { buffer, width: rendered.width, height: rendered.height, contentType };
+  }
+  const flatBg = input.background ?? '#FFFFFF';
+  if (format === 'jpg') {
+    const buffer = await sharp(svgBuf)
+      .flatten({ background: flatBg })
+      .jpeg({ quality, mozjpeg: true })
+      .toBuffer();
+    return { buffer, width: rendered.width, height: rendered.height, contentType };
+  }
+
+  const jpegBuf = await sharp(svgBuf)
+    .flatten({ background: flatBg })
+    .jpeg({ quality: Math.max(85, quality), mozjpeg: true })
+    .toBuffer();
+  const pdfBytes = buildSinglePagePdfFromJpeg(jpegBuf, rendered.width, rendered.height, {
+    widthPt: rendered.worldWidth * 0.75,
+    heightPt: rendered.worldHeight * 0.75,
+  });
   return {
-    buffer,
+    buffer: Buffer.from(pdfBytes),
     width: rendered.width,
     height: rendered.height,
+    contentType,
   };
+}
+
+/** Renders scene nodes deterministically to PNG at the requested scale using Sharp/librsvg. */
+export async function renderScenePngBuffer(
+  input: RenderScenePngInput,
+): Promise<RenderedPngResult> {
+  const res = await renderSceneExportBuffer({ ...input, format: 'png' });
+  return { buffer: res.buffer, width: res.width, height: res.height };
 }
 
 export interface RenderSceneThumbnailInput {
@@ -143,9 +205,11 @@ export function createExportWorker(options: ExportWorkerOptions): {
         );
       }
 
-      const png = await renderScenePngBuffer({
+      const rendered = await renderSceneExportBuffer({
         nodes,
+        format: payload.format,
         scale: payload.scale,
+        quality: payload.quality,
         nodeIds: payload.nodeIds,
         background: payload.background,
         embeddedImages,
@@ -155,8 +219,8 @@ export function createExportWorker(options: ExportWorkerOptions): {
         new PutObjectCommand({
           Bucket: options.s3Bucket,
           Key: payload.key,
-          Body: png.buffer,
-          ContentType: 'image/png',
+          Body: rendered.buffer,
+          ContentType: rendered.contentType,
         }),
       );
 
@@ -178,8 +242,8 @@ export function createExportWorker(options: ExportWorkerOptions): {
       return {
         jobId: payload.jobId,
         key: payload.key,
-        width: png.width,
-        height: png.height,
+        width: rendered.width,
+        height: rendered.height,
       };
     },
     {

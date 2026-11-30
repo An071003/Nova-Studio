@@ -19,16 +19,53 @@ enum AssetStatus {
   FAILED
 }
 
+enum ProjectKind {
+  CANVAS_2D
+  STUDIO_3D
+}
+
+enum Studio3DJobKind {
+  GEN3D
+  RENDER3D
+}
+
 model User {
-  id            String            @id @default(cuid())
-  email         String            @unique
-  name          String
-  passwordHash  String
-  avatarUrl     String?
-  createdAt     DateTime          @default(now())
-  updatedAt     DateTime          @updatedAt
-  memberships   WorkspaceMember[]
-  refreshTokens RefreshToken[]
+  id                  String               @id @default(cuid())
+  email               String               @unique
+  name                String
+  passwordHash        String?
+  avatarUrl           String?
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+  memberships         WorkspaceMember[]
+  refreshTokens       RefreshToken[]
+  commentMessages     CommentMessage[]
+  oauthAccounts       OAuthAccount[]
+  passwordResetTokens PasswordResetToken[]
+}
+
+model OAuthAccount {
+  id                String   @id @default(cuid())
+  userId            String
+  provider          String
+  providerAccountId String
+  createdAt         DateTime @default(now())
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 model RefreshToken {
@@ -82,6 +119,7 @@ model Project {
   id           String           @id @default(cuid())
   workspaceId  String
   name         String
+  kind         ProjectKind      @default(CANVAS_2D)
   thumbnailKey String?
   createdById  String
   createdAt    DateTime         @default(now())
@@ -92,6 +130,9 @@ model Project {
   versions     ProjectVersion[]
   assets       Asset[]
   members      ProjectMember[]
+  comments     CommentThread[]
+  shareLink    ShareLink?
+  studio3dJobs Studio3DJob[]
 
   @@index([workspaceId, deletedAt])
 }
@@ -153,4 +194,64 @@ model AuditLog {
   createdAt   DateTime @default(now())
 
   @@index([workspaceId, createdAt])
+}
+
+model CommentThread {
+  id          String           @id @default(cuid())
+  projectId   String
+  nodeId      String?
+  x           Float
+  y           Float
+  z           Float?
+  resolvedAt  DateTime?
+  createdById String
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  project     Project          @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  messages    CommentMessage[]
+
+  @@index([projectId, createdAt])
+}
+
+model CommentMessage {
+  id        String        @id @default(cuid())
+  threadId  String
+  authorId  String
+  body      String
+  createdAt DateTime      @default(now())
+  thread    CommentThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  author    User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+}
+
+model Studio3DJob {
+  id        String          @id
+  projectId String
+  userId    String
+  kind      Studio3DJobKind
+  mode      String?
+  status    AssetStatus     @default(PENDING)
+  outputKey String?
+  scriptKey String?
+  assetId   String?
+  nodeId    String?
+  error     String?
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+  project   Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId, createdAt])
+}
+
+model ShareLink {
+  id          String    @id @default(cuid())
+  projectId   String    @unique
+  token       String    @unique
+  enabled     Boolean   @default(true)
+  expiresAt   DateTime?
+  createdById String
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
 }

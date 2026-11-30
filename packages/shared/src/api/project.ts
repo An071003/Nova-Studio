@@ -1,8 +1,13 @@
 import { z } from 'zod';
 import { RoleSchema } from '../permissions.js';
 
+export const PROJECT_KINDS = ['CANVAS_2D', 'STUDIO_3D'] as const;
+export const ProjectKindSchema = z.enum(PROJECT_KINDS);
+export type ProjectKind = z.infer<typeof ProjectKindSchema>;
+
 export const CreateProjectSchema = z.object({
   name: z.string().trim().min(1).max(120),
+  kind: ProjectKindSchema.default('CANVAS_2D'),
 });
 
 export type CreateProjectDto = z.infer<typeof CreateProjectSchema>;
@@ -35,6 +40,7 @@ export const ProjectSummarySchema = z.object({
   id: z.string(),
   workspaceId: z.string(),
   name: z.string(),
+  kind: ProjectKindSchema.default('CANVAS_2D'),
   thumbnailUrl: z.string().nullable(),
   createdById: z.string(),
   createdAt: z.string(),

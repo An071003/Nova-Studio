@@ -272,5 +272,28 @@ describe('Project Exports and Thumbnails (e2e)', () => {
       .set('Authorization', `Bearer ${owner.token}`);
     expect(ownerRefresh.status).toBe(200);
     expect(ownerRefresh.body.thumbnailUrl).toBe(`/api/v1/projects/${projectId}/thumbnail`);
+
+    // Multi-format frame exports: SVG, PDF, JPG, WebP
+    for (const fmt of ['svg', 'pdf', 'jpg', 'webp'] as const) {
+      const fmtRes = await request(server)
+        .post(`/api/v1/projects/${projectId}/exports`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .send({ format: fmt, scale: 1, frameId: 'frame-1' });
+      expect(fmtRes.status).toBe(201);
+      expect(fmtRes.body.format).toBe(fmt);
+      expect(fmtRes.body.width).toBe(400);
+      expect(fmtRes.body.height).toBe(300);
+      const dl = await fetch(fmtRes.body.url as string);
+      expect(dl.ok).toBe(true);
+      const buf = Buffer.from(await dl.arrayBuffer());
+      if (fmt === 'svg') {
+        expect(buf.toString('utf8')).toContain('<svg ');
+      } else if (fmt === 'pdf') {
+        expect(buf.subarray(0, 8).toString('ascii')).toBe('%PDF-1.4');
+      } else {
+        const meta = await sharp(buf).metadata();
+        expect(meta.format).toBe(fmt === 'jpg' ? 'jpeg' : 'webp');
+      }
+    }
   });
 });

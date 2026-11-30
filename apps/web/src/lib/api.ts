@@ -1,27 +1,51 @@
 import type {
+  AiChatRequestDto,
+  AiChatResponse,
   AssetDto,
   AssetUrlResponse,
+  AuthProvidersResponse,
   AuthResponse,
+  Bridge2DFramesResponse,
+  BridgeSnapshotTo2DDto,
+  BridgeSnapshotTo2DResponse,
+  CommentThreadDto,
+  CreateCommentThreadDto,
   CreateExportDto,
+  CreateGen3DJobDto,
   CreateInviteDto,
   CreateProjectDto,
+  CreateProjectFromTemplateDto,
+  CreateRender3DJobDto,
   CreateUploadUrlDto,
   CreateVersionDto,
   CreateWorkspaceDto,
+  ExecuteAiToolDto,
+  ExecuteAiToolResult,
   ExportJobResponse,
+  ForgotPasswordDto,
+  Gen3DJobResponse,
+  Gen3DProvidersStatus,
   InviteResponse,
   LoginDto,
   MeResponse,
   ProjectDetailResponse,
   ProjectMemberDto,
   ProjectSummary,
+  PublicShareResolveResponse,
   RealtimeTicketResponse,
   RegisterDto,
+  Render3DJobResponse,
+  ReplyCommentDto,
+  ResetPasswordDto,
+  ResolveCommentDto,
   RestoreVersionBodyDto,
   RestoreVersionResponse,
+  ShareLinkDto,
+  TemplateSummaryDto,
   UpdateMemberRoleDto,
   UpdateProjectDto,
   UpdateProjectMemberDto,
+  UpdateShareLinkDto,
   UpdateWorkspaceDto,
   UploadUrlResponse,
   VersionPreview,
@@ -237,6 +261,33 @@ export class NovaApiClient {
 
   async getMe(): Promise<MeResponse> {
     return this.request<MeResponse>('/me', { method: 'GET' });
+  }
+
+  async getAuthProviders(): Promise<AuthProvidersResponse> {
+    return this.request<AuthProvidersResponse>('/auth/providers', {
+      method: 'GET',
+      skipAuthRefresh: true,
+    });
+  }
+
+  async forgotPassword(dto: ForgotPasswordDto): Promise<{ ok: true }> {
+    return this.request<{ ok: true }>('/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify(dto),
+      skipAuthRefresh: true,
+    });
+  }
+
+  async resetPassword(dto: ResetPasswordDto): Promise<{ ok: true }> {
+    return this.request<{ ok: true }>('/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify(dto),
+      skipAuthRefresh: true,
+    });
+  }
+
+  getOAuthStartUrl(provider: 'google' | 'github'): string {
+    return this.buildUrl(`/auth/oauth/${provider}/start`);
   }
 
   async createWorkspace(dto: CreateWorkspaceDto): Promise<{ workspace: WorkspaceSummary }> {
@@ -515,6 +566,228 @@ export class NovaApiClient {
       return null;
     }
     return URL.createObjectURL(blob);
+  }
+
+  async listProjectComments(projectId: string): Promise<{ threads: CommentThreadDto[] }> {
+    return this.request<{ threads: CommentThreadDto[] }>(
+      `/projects/${encodeURIComponent(projectId)}/comments`,
+      { method: 'GET' },
+    );
+  }
+
+  async createCommentThread(
+    projectId: string,
+    dto: CreateCommentThreadDto,
+  ): Promise<{ thread: CommentThreadDto }> {
+    return this.request<{ thread: CommentThreadDto }>(
+      `/projects/${encodeURIComponent(projectId)}/comments`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async replyCommentThread(
+    projectId: string,
+    threadId: string,
+    dto: ReplyCommentDto,
+  ): Promise<{ thread: CommentThreadDto }> {
+    return this.request<{ thread: CommentThreadDto }>(
+      `/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}/replies`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async resolveCommentThread(
+    projectId: string,
+    threadId: string,
+    dto: ResolveCommentDto,
+  ): Promise<{ thread: CommentThreadDto }> {
+    return this.request<{ thread: CommentThreadDto }>(
+      `/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async deleteCommentThread(projectId: string, threadId: string): Promise<void> {
+    return this.request<void>(
+      `/projects/${encodeURIComponent(projectId)}/comments/${encodeURIComponent(threadId)}`,
+      { method: 'DELETE' },
+    );
+  }
+
+  async getProjectShareLink(projectId: string): Promise<{ shareLink: ShareLinkDto | null }> {
+    return this.request<{ shareLink: ShareLinkDto | null }>(
+      `/projects/${encodeURIComponent(projectId)}/share-link`,
+      { method: 'GET' },
+    );
+  }
+
+  async updateProjectShareLink(
+    projectId: string,
+    dto: UpdateShareLinkDto,
+  ): Promise<{ shareLink: ShareLinkDto }> {
+    return this.request<{ shareLink: ShareLinkDto }>(
+      `/projects/${encodeURIComponent(projectId)}/share-link`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async resolvePublicShare(token: string): Promise<PublicShareResolveResponse> {
+    return this.request<PublicShareResolveResponse>(
+      `/share/${encodeURIComponent(token)}`,
+      { method: 'GET', skipAuthRefresh: true },
+    );
+  }
+
+  async listTemplates(): Promise<{ templates: TemplateSummaryDto[] }> {
+    return this.request<{ templates: TemplateSummaryDto[] }>('/templates', { method: 'GET' });
+  }
+
+  async createProjectFromTemplate(
+    workspaceId: string,
+    dto: CreateProjectFromTemplateDto,
+  ): Promise<ProjectDetailResponse> {
+    return this.request<ProjectDetailResponse>(
+      `/workspaces/${encodeURIComponent(workspaceId)}/projects/from-template`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async executeAiTool(
+    projectId: string,
+    dto: ExecuteAiToolDto,
+  ): Promise<ExecuteAiToolResult> {
+    return this.request<ExecuteAiToolResult>(
+      `/projects/${encodeURIComponent(projectId)}/ai/tool`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async sendAiChat(projectId: string, dto: AiChatRequestDto): Promise<AiChatResponse> {
+    return this.request<AiChatResponse>(
+      `/projects/${encodeURIComponent(projectId)}/ai/chat`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async generate3DModel(
+    projectId: string,
+    dto: CreateGen3DJobDto,
+  ): Promise<Gen3DJobResponse> {
+    return this.request<Gen3DJobResponse>(
+      `/projects/${encodeURIComponent(projectId)}/3d/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async getGen3DJob(jobId: string): Promise<Gen3DJobResponse> {
+    return this.request<Gen3DJobResponse>(`/3d/jobs/${encodeURIComponent(jobId)}`, {
+      method: 'GET',
+    });
+  }
+
+  async getGen3DProviders(): Promise<Gen3DProvidersStatus> {
+    return this.request<Gen3DProvidersStatus>('/3d/gen3d/providers', {
+      method: 'GET',
+    });
+  }
+
+  async render3DVideo(
+    projectId: string,
+    dto: CreateRender3DJobDto,
+  ): Promise<Render3DJobResponse> {
+    return this.request<Render3DJobResponse>(
+      `/projects/${encodeURIComponent(projectId)}/3d/render`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
+  }
+
+  async getBlenderScript(projectId: string): Promise<{ script: string }> {
+    return this.request<{ script: string }>(
+      `/projects/${encodeURIComponent(projectId)}/3d/blender-script`,
+      { method: 'GET' },
+    );
+  }
+
+  async getRender3DJob(jobId: string): Promise<Render3DJobResponse> {
+    return this.request<Render3DJobResponse>(
+      `/3d/jobs/${encodeURIComponent(jobId)}`,
+      { method: 'GET' },
+    );
+  }
+
+  async listBridge2DFrames(projectId: string): Promise<Bridge2DFramesResponse> {
+    return this.request<Bridge2DFramesResponse>(
+      `/projects/${encodeURIComponent(projectId)}/bridge/2d-frames`,
+      { method: 'GET' },
+    );
+  }
+
+  async fetchBridge2DFrameTextureDataUrl(
+    sourceProjectId: string,
+    frameId: string,
+  ): Promise<string> {
+    const url = this.buildUrl(
+      `/projects/${encodeURIComponent(sourceProjectId)}/bridge/2d-frames/${encodeURIComponent(frameId)}/texture`,
+    );
+    const headers: Record<string, string> = {};
+    if (this.accessToken) {
+      headers.Authorization = `Bearer ${this.accessToken}`;
+    }
+    const res = await this.fetchImpl(url, {
+      method: 'GET',
+      credentials: 'include',
+      headers,
+    });
+    if (!res.ok) {
+      throw new NovaApiError(res.status, 'BRIDGE_TEXTURE_FAILED', 'Failed to render 2D frame texture');
+    }
+    const blob = await res.blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('Failed to encode texture data URL'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async send3DSnapshotTo2D(
+    projectId: string,
+    dto: BridgeSnapshotTo2DDto,
+  ): Promise<BridgeSnapshotTo2DResponse> {
+    return this.request<BridgeSnapshotTo2DResponse>(
+      `/projects/${encodeURIComponent(projectId)}/bridge/snapshot-to-2d`,
+      {
+        method: 'POST',
+        body: JSON.stringify(dto),
+      },
+    );
   }
 }
 
